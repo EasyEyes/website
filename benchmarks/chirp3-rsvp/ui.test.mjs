@@ -320,9 +320,17 @@ try {
   });
   await page.getByText(/Run ended after 2 clips/).waitFor({ timeout: 16000 });
   assert.match(await page.locator("#file-progress-counts").innerText(), /4 \/ 4 provider jobs finished · 4 transcribed · 0 failed/);
-  const summary = await page.locator("#file-summary tbody").nth(1).innerText();
-  assert.match(summary, /Chirp 3[^\n]+2\/2[^\n]+2\/5 \(40\.0%\)/);
-  assert.match(summary, /ElevenLabs[^\n]+2\/2[^\n]+3\/5 \(60\.0%\)[^\n]+1\/1 \(100\.0%\)/);
+  const mainMetrics = page.locator("#file-main-metrics");
+  const metricRow = (name) => mainMetrics.locator("tbody tr").filter({ hasText: name });
+  const chirpMetrics = metricRow("Chirp 3"), elevenMetrics = metricRow("ElevenLabs");
+  assert.match(await chirpMetrics.locator(".file-metric--overall").innerText(), /50\.00%\s+3\/6/);
+  assert.match(await chirpMetrics.locator(".file-metric--missed").innerText(), /40\.00%\s+2\/5/);
+  assert.match(await elevenMetrics.locator(".file-metric--overall").innerText(), /50\.00%\s+3\/6/);
+  assert.match(await elevenMetrics.locator(".file-metric--credit").innerText(), /100\.00%\s+1\/1/);
+  assert.equal(await mainMetrics.locator(".file-metric--missed").count(), 2);
+  const colors = await mainMetrics.locator(".file-metric").evaluateAll((badges) =>
+    badges.map((badge) => getComputedStyle(badge).backgroundColor));
+  assert.equal(new Set(colors).size, 3);
   assert.match(await page.locator("#file-overlap-result").innerText(), /Invalidated by disagreement: 2\/2 \(100\.00%\)/);
   assert.match(await page.locator("#file-overlap-result").innerText(), /Trials lost under full agreement: 2\/2 \(100\.00%\)/);
   const trailingS = page.getByRole("checkbox", { name: "Exclude trailing-s disagreements (pet / pets)" });
@@ -356,11 +364,12 @@ try {
   assert.match(await elevenReview.innerText(), /stone\s+1\s+1\s+0\s+Missed target/);
   assert.match(await page.locator("#file-reference-impact").textContent(), /ElevenLabs/);
   await page.locator("#file-scope").selectOption("original");
-  assert.match(await page.locator("#file-summary tbody").nth(1).innerText(), /ElevenLabs[^\n]+1\/1 \(100\.0%\)/);
+  assert.match(await elevenMetrics.locator(".file-metric--credit").innerText(), /100\.00%\s+1\/1/);
   await page.locator("#file-scope").selectOption("unflagged");
-  assert.match(await page.locator("#file-summary tbody").nth(1).innerText(), /ElevenLabs[^\n]+1\/1/);
+  assert.match(await page.locator("#file-summary").innerText(), /Common successful clips: 1\/1/);
   await page.locator("#file-scope").selectOption("adjudicated");
-  assert.equal(await page.locator(".file-scatter circle").count(), 2);
+  assert.equal(await page.locator("#file-summary svg, #file-summary .file-matrix").count(), 0);
+  assert.equal(await page.locator("#file-summary details[open]").count(), 0);
   const replayed = await page.evaluate(() => window.testAudio);
   assert.equal(replayed.chirp3.length, 10);
   assert.deepEqual(replayed.chirp3, replayed.elevenlabs);
@@ -397,6 +406,8 @@ try {
   await page.locator("#file-review-mode").selectOption("reviewed");
   await page.locator("#file-clip").selectOption("audio-02");
   assert.match(await page.locator("#file-item-results").innerText(), /Expected: 111/);
+  assert.equal(await page.locator("#file-run-settings").evaluate((panel) => panel.open), false);
+  await page.locator("#file-run-settings > summary").click();
   await page.locator("#file-keyterms").selectOption("off");
   await page.locator('input[name="file-provider"][value="deepgram"]').check();
   await page.locator("#file-consent").check();
@@ -534,6 +545,27 @@ try {
     assert.match(await reviewCount.innerText(), /122 of 2200 clips/);
     await page.locator("#file-clip").selectOption("acad-wordlists-1251");
     assert.match(await geminiReview.innerText(), /Output words: 9 · Human words: 10/);
+  }
+  if (process.env.EE_BENCH_REVIEWED_RESULTS) {
+    assert.ok(process.env.EE_BENCH_FINAL_MANIFEST);
+    await page.locator("#file-manifest").setInputFiles(process.env.EE_BENCH_FINAL_MANIFEST);
+    await page.locator("#file-status").getByText(/^2200 clips/).waitFor();
+    await page.locator("#file-results").setInputFiles(process.env.EE_BENCH_REVIEWED_RESULTS);
+    const geminiMetrics = metricRow("Gemini").locator(".file-metric--credit");
+    await geminiMetrics.getByText("113/490", { exact: true }).waitFor({ timeout: 20000 });
+    await trailingS.check();
+    assert.match(await geminiMetrics.innerText(), /17\.86%\s+82\/459/);
+    const firstProvider = page.locator("#file-overlap-first");
+    const secondProvider = page.locator("#file-overlap-second");
+    const elevenLabel = "ElevenLabs Scribe v2 Realtime · with keyterms", chirpLabel = "Chirp 3 · with keyterms";
+    if (await firstProvider.inputValue() === chirpLabel) await secondProvider.selectOption(elevenLabel);
+    else if (await secondProvider.inputValue() === elevenLabel) await firstProvider.selectOption(chirpLabel);
+    else {
+      await firstProvider.selectOption(elevenLabel);
+      await secondProvider.selectOption(chirpLabel);
+    }
+    assert.match(await page.locator("#file-overlap-result").innerText(), /390\/2126 \(18\.34%\)/);
+    assert.equal(await page.locator("#file-run-settings").evaluate((panel) => panel.open), false);
   }
   assert.equal(ticketRequests, requestsBeforeReview);
   assert.deepEqual(errors, []);

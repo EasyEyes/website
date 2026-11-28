@@ -97,12 +97,10 @@ For a large pack, use 25- or 100-run batches and keep the tab visible. The
 progress panel shows the current file and provider stage, successful and
 failed jobs, and each finished transcript or error. Export results JSON at
 any point after a provider has returned to keep a resumable checkpoint.
-The report scores individual targets. It shows all scored targets, agreement,
-missed targets (1 → 0) and false credit (0 → 1). The latter two rates use
-different denominators: human reference 1s and 0s, respectively. Compare
-providers on common successful clips; use the available-clips table for each
-provider's full coverage. The participant chart is available when the manifest
-includes a pseudonymous `speakerGroup` on its clips.
+The main table compares providers on common successful clips. It shows target
+error, missed targets (1 → 0), and false credit (0 → 1) with their counts and
+denominators. The latter two use human reference 1s and 0s, respectively.
+Use the metrics CSV for available-clip and participant-level results.
 The provider agreement panel compares any two provider/settings on their
 jointly successful clips. An unequal target bit invalidates the whole clip in
 this analysis. Both single-provider rates use the same baseline clips; the

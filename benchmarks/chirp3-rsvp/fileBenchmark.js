@@ -52,7 +52,7 @@ export function setupFileBenchmark() {
   const drafts = new Map();
   const recentReviews = new Set();
   let visibleClips = [], navigationIds = [], clipOrder = new Map();
-  let computed, filteredReports, queue, selectedProvider, overlap, audioUrl, audioClip, audioFile, reviewedClip;
+  let computed, filteredReports, queue, overlap, audioUrl, audioClip, audioFile, reviewedClip;
   let correctionImpact = [];
   let controller;
   const progress = createFileProgress();
@@ -143,7 +143,7 @@ export function setupFileBenchmark() {
   }
 
   const drawReport = () => renderFileReport($("file-summary"), computed, $("file-scope").value,
-    selectedProvider, (value) => { selectedProvider = value; }, overlap, (pair) => { overlap = pair; },
+    overlap, (pair) => { overlap = pair; },
     reportWithTrailingSFilter());
 
   function setAudio(clip) {
@@ -510,6 +510,7 @@ export function setupFileBenchmark() {
       $("file-review-status").textContent = "";
       $("file-results").value = "";
       $("file-consent").checked = false;
+      $("file-run-settings").open = true;
       $("file-policy").textContent = "Nothing is sent before you press Run dataset. With keyterms on, the selected providers also receive the target words, or words from the reference when targets are not supplied.";
       $("file-review").hidden = false;
       refreshReport();
@@ -539,6 +540,7 @@ export function setupFileBenchmark() {
       const saved = readReviews(data, manifest.clips);
       merge(incoming);
       for (const [id, row] of saved) reviews.set(id, row);
+      if ([...incoming.keys()].some((provider) => !isTailLabel(provider))) $("file-run-settings").open = false;
       recentReviews.clear();
       refreshReport({ reset: true });
       refreshStatus();
