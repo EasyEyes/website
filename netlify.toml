@@ -1,5 +1,5 @@
 [build]
-environment = { NODE_VERSION = "24.22.1", NPM_VERSION = "11.19.1" }
+environment = { NODE_VERSION = "22.12.0", NPM_VERSION = "10.9.0" }
 publish = "docs/"
 command = "npm run netlify"
 
@@ -97,7 +97,7 @@ force = true
 # package = "@netlify/plugin-lighthouse"
 
 [dev]
-command = "npm run start:compiler"
+command = "npm start"
 port = 8888
 targetPort= 5500
 publish = "docs/"
