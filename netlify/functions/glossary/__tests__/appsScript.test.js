@@ -28,7 +28,7 @@ describe("Glossary Apps Script client", () => {
     onOpen();
     expect(menu.addItem.mock.calls).toEqual([
       ["Update EasyEyes to use current Glossary", "showGlossaryUpdateDialog"],
-      ["Run Glossary audit", "showGlossaryAuditRequestDialog"],
+      ["Run Glossary audit", "runGlossaryAudit"],
       ["View Glossary audit report", "showGlossaryAuditReport"],
     ]);
   });

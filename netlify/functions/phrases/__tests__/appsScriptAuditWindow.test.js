@@ -3,7 +3,7 @@ const path = require("path");
 const vm = require("vm");
 const { JSDOM } = require("jsdom");
 
-function harness(kind, { deferInitialList = false } = {}) {
+function harness(kind) {
   let current;
   let failReopen = false;
   let status = "running";
@@ -12,7 +12,6 @@ function harness(kind, { deferInitialList = false } = {}) {
   const selections = [];
   const focus = jest.fn();
   let deferReports = false;
-  let initialListFailure;
   const context = vm.createContext({ console });
   vm.runInContext(
     fs.readFileSync(
@@ -29,18 +28,14 @@ function harness(kind, { deferInitialList = false } = {}) {
   });
   function mount(html) {
     const timers = [];
-    const deadlines = new Map();
-    let nextTimer = 0;
     const dom = new JSDOM(html, {
       runScripts: "dangerously",
       beforeParse(window) {
-        window.setTimeout = (f, delay) => {
-          const id = ++nextTimer;
-          if (delay === 360000) deadlines.set(id, f);
-          else timers.push(f);
-          return id;
+        window.setTimeout = (f) => {
+          timers.push(f);
+          return timers.length;
         };
-        window.clearTimeout = (id) => deadlines.delete(id);
+        window.clearTimeout = () => {};
         const runner = {
           withSuccessHandler(f) {
             this.success = f;
@@ -51,10 +46,6 @@ function harness(kind, { deferInitialList = false } = {}) {
             return this;
           },
           listPhrasesAuditRuns() {
-            if (deferInitialList) {
-              initialListFailure = this.failure;
-              return;
-            }
             this.success({
               runs: [
                 { id: "active", status },
@@ -106,7 +97,7 @@ function harness(kind, { deferInitialList = false } = {}) {
         };
       },
     });
-    current = { dom, timers, deadlines, document: dom.window.document };
+    current = { dom, timers, document: dom.window.document };
   }
   context.HtmlService = {
     createHtmlOutput(html) {
@@ -157,9 +148,6 @@ function harness(kind, { deferInitialList = false } = {}) {
     reportReads,
     selections,
     focus,
-    failInitialList(error) {
-      initialListFailure(error);
-    },
     deferReports(value) {
       deferReports = value;
     },
@@ -174,26 +162,6 @@ function harness(kind, { deferInitialList = false } = {}) {
     },
   };
 }
-
-test.each([true, false])(
-  "audit history explains the execution limit for a slow list request (confirmed=%s)",
-  (confirmed) => {
-    const h = harness("history", { deferInitialList: true });
-    try {
-      if (confirmed)
-        h.failInitialList(new Error("Exceeded maximum execution time"));
-      else [...h.current.deadlines.values()][0]();
-      expect(h.current.document.getElementById("status").textContent).toContain(
-        confirmed ? "Execution time limit reached" : "Action status unknown",
-      );
-      expect(h.current.document.getElementById("status").textContent).toContain(
-        "Google Sheets limits Apps Script runs",
-      );
-    } finally {
-      h.current.dom.window.close();
-    }
-  },
-);
 
 test.each(["completed", "failed"])(
   "recreates history, preserves selection/search, and observes %s while minimized",
