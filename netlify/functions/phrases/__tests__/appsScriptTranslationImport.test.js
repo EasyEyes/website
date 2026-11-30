@@ -441,3 +441,50 @@ describe("returned translation validation", () => {
     ).toThrow("Duplicate");
   });
 });
+
+test("S4 a second import menu execution resumes after saved partial writes", () => {
+  const { context, incoming, requests, rows, sheet, userProperties } =
+    makeImportHarness({ phraseCount: 51, changeEnglishAfterFirstBatch: true });
+  const returned = {
+    getId: () => "returned-sheet",
+    getSheetByName: () => ({
+      getDataRange: () => ({
+        getDisplayValues: () => [],
+        getBackgrounds: () => [],
+      }),
+    }),
+  };
+  context.SpreadsheetApp = {
+    openByUrl: () => returned,
+    getActiveSpreadsheet: () => ({ getSheetByName: () => sheet }),
+  };
+  // Reuse the validated fixture to exercise persistence and retry through the
+  // menu worker. Returned-sheet validation is covered separately.
+  context.validateTranslationImport = () => ({ conflicts: [], incoming });
+
+  const url = "https://docs.google.com/spreadsheets/d/returned-sheet/edit";
+  expect(context.runPhrasesMenuAction("import", "", url)).toMatchObject({
+    type: "error",
+    message: expect.stringContaining(
+      "English changed during import for phrase-050",
+    ),
+  });
+  expect(rows[1][2]).toBe("French 0");
+  expect(rows[51][2]).toBe("Old");
+  expect(
+    JSON.parse(userProperties.get("phrasesTranslationImportCheckpoint")),
+  ).toMatchObject({
+    operationId: "operation-id",
+    nextBatchIndex: 1,
+  });
+
+  rows[51][1] = "English 50";
+  expect(context.runPhrasesMenuAction("import", "", url)).toMatchObject({
+    type: "success",
+  });
+  expect(requests.map(({ batchNumber }) => batchNumber)).toEqual([1, 2]);
+  expect(requests[1].operationId).toBe(requests[0].operationId);
+  expect(rows[1][2]).toBe("French 0");
+  expect(rows[51][2]).toBe("French 50");
+  expect(userProperties.has("phrasesTranslationImportCheckpoint")).toBe(false);
+});

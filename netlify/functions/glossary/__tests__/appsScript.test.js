@@ -27,8 +27,8 @@ describe("Glossary Apps Script client", () => {
     });
     onOpen();
     expect(menu.addItem.mock.calls).toEqual([
-      ["Update EasyEyes to use current Glossary", "pushGlossary"],
-      ["Run Glossary audit", "runGlossaryAudit"],
+      ["Update EasyEyes to use current Glossary", "showGlossaryUpdateDialog"],
+      ["Run Glossary audit", "showGlossaryAuditRequestDialog"],
       ["View Glossary audit report", "showGlossaryAuditReport"],
     ]);
   });
@@ -257,4 +257,208 @@ describe("Glossary Apps Script client", () => {
       expect.stringContaining("pushed successfully"),
     );
   });
+});
+
+function openMenuAction(label) {
+  const items = new Map();
+  const menu = {
+    addItem(name, handler) {
+      items.set(name, handler);
+      return this;
+    },
+    addToUi() {},
+  };
+  const dialogs = [];
+  const alert = jest.fn();
+  const app = loadAppsScript({
+    SpreadsheetApp: {
+      getUi: () => ({
+        createMenu: () => menu,
+        showModalDialog: (output, title) =>
+          dialogs.push({ html: output.html, title }),
+        alert,
+      }),
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({ getProperty: () => "test-secret" }),
+    },
+    HtmlService: {
+      createHtmlOutput: (html) => ({
+        html,
+        setWidth() {
+          return this;
+        },
+        setHeight() {
+          return this;
+        },
+      }),
+    },
+    UrlFetchApp: { fetch: jest.fn() },
+  });
+  app.onOpen();
+  app[items.get(label)]();
+  expect(dialogs).toHaveLength(1);
+  expect(app.UrlFetchApp.fetch).not.toHaveBeenCalled();
+
+  const elements = new Map();
+  const listeners = new Map();
+  function element(id) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        value: "",
+        textContent: "",
+        addEventListener(type, callback) {
+          listeners.set(String(id) + ":" + type, callback);
+        },
+        replaceChildren() {
+          this.value = "";
+        },
+        appendChild(child) {
+          this.value ||= child.value;
+        },
+      });
+    }
+    return elements.get(id);
+  }
+  const calls = [];
+  const handoff = [];
+  function runner(success, failure) {
+    return new Proxy(
+      {},
+      {
+        get(_, method) {
+          if (method === "withSuccessHandler")
+            return (fn) => runner(fn, failure);
+          if (method === "withFailureHandler")
+            return (fn) => runner(success, fn);
+          return (...args) => {
+            if (method === "notify") handoff.push("request native alert");
+            calls.push({ method, args, success, failure });
+          };
+        },
+      },
+    );
+  }
+  const close = jest.fn(() => handoff.push("close loader"));
+  vm.runInNewContext(dialogs[0].html.match(/<script>([\s\S]*?)<\/script>/)[1], {
+    document: {
+      getElementById: element,
+      createElement: () => element(Symbol()),
+    },
+    google: { script: { run: runner(), host: { close } } },
+    clearTimeout: jest.fn(),
+    setTimeout: jest.fn(),
+    window: {
+      addEventListener: (type, callback) => listeners.set(type, callback),
+    },
+  });
+  return { app, calls, dialogs, alert, close, element, listeners, handoff };
+}
+
+describe("Glossary menu timeout flow", () => {
+  test.each([
+    ["Update EasyEyes to use current Glossary", false],
+    ["Run Glossary audit", false],
+    ["View Glossary audit report", false],
+    ["View Glossary audit report", true],
+  ])(
+    "S2 shows a separate timeout for %s (selected report: %s)",
+    (label, selected) => {
+      const { app, calls, dialogs } = openMenuAction(label);
+      if (selected) {
+        calls.shift().success({ runs: [{ id: "saved", status: "done" }] });
+        expect(calls[0].method).toBe("getGlossaryAuditRun");
+      }
+      calls.shift().failure(new Error("Exceeded maximum execution time"));
+      expect(calls).toHaveLength(1);
+      const notification = calls[0];
+      app[notification.method](...notification.args);
+      expect(dialogs).toHaveLength(2);
+      expect(dialogs[1].title).toBe("Execution time limit reached");
+      expect(dialogs[1].html).toContain(
+        "Google Sheets limits Apps Script runs to six minutes in most accounts. " +
+          "The " +
+          label +
+          " action reached the execution time limit. " +
+          "Partial changes might have been saved before time ran out. Try running the action again.",
+      );
+    },
+  );
+
+  test("S1 presents the original native audit alert after a successful worker call", () => {
+    const { app, calls, alert, handoff } = openMenuAction("Run Glossary audit");
+    app.UrlFetchApp.fetch.mockReturnValue(makeResponse(202, { id: "run-id" }));
+    const worker = calls.shift();
+    worker.success(app[worker.method](...worker.args));
+    expect(app.UrlFetchApp.fetch).toHaveBeenCalledTimes(1);
+    const notification = calls.shift();
+    app[notification.method](...notification.args);
+    expect(alert).toHaveBeenCalledWith(
+      "Glossary audit requested. Run ID: run-id\nUse View Glossary audit report to review the result.",
+    );
+    expect(handoff).toEqual(["close loader", "request native alert"]);
+  });
+
+  test.each(["Update EasyEyes to use current Glossary", "Run Glossary audit"])(
+    "S7 closes the loader before the native result for %s",
+    (label) => {
+      for (const failed of [false, true]) {
+        const { app, calls, alert, handoff } = openMenuAction(label);
+        const worker = calls.shift();
+        const message = failed ? "Network unavailable" : "Worker completed.";
+        if (failed) worker.failure(new Error(message));
+        else worker.success(message);
+
+        expect(handoff).toEqual(["close loader", "request native alert"]);
+        expect(calls).toHaveLength(1);
+        const notification = calls.shift();
+        app[notification.method](...notification.args);
+        expect(alert).toHaveBeenCalledTimes(1);
+        expect(alert).toHaveBeenCalledWith(message);
+      }
+    },
+  );
+
+  test("S3 leaves ordinary report errors in the report", () => {
+    const { calls, dialogs, element } = openMenuAction(
+      "View Glossary audit report",
+    );
+    expect(dialogs).toHaveLength(1);
+    calls.shift().failure(new Error("Network unavailable"));
+    expect(element("status").textContent).toBe("Network unavailable");
+    expect(calls).toEqual([]);
+  });
+});
+
+test("S5 and S6 keep a selected saved report available and ignore late callbacks", () => {
+  const { calls, element, listeners } = openMenuAction(
+    "View Glossary audit report",
+  );
+  calls.shift().success({
+    runs: [
+      { id: "running", status: "running" },
+      { id: "saved", status: "complete" },
+    ],
+  });
+  const running = calls.shift();
+  expect(running.args).toEqual(["running"]);
+
+  element("run-select").value = "saved";
+  listeners.get("run-select:change")();
+  const saved = calls.shift();
+  expect(saved.args).toEqual(["saved"]);
+  running.failure(new Error("Exceeded maximum execution time"));
+  expect(calls).toEqual([]);
+
+  saved.success({
+    run: { status: "complete" },
+    findings: { version: "3.2", counts: { total: 0 } },
+  });
+  expect(element("status").textContent).toContain("Glossary 3.2");
+
+  listeners.get("refresh:click")();
+  const refresh = calls.shift();
+  listeners.get("pagehide")();
+  refresh.failure(new Error("Exceeded maximum execution time"));
+  expect(calls).toEqual([]);
 });

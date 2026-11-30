@@ -60,34 +60,102 @@ function buildNotificationMessageHtml(message, linkUrl) {
   );
 }
 
+var EXECUTION_TIMEOUT_PATTERN = /Exceeded maximum execution time/i;
+
+var PHRASES_MENU_LABELS = {
+  update: "Retranslate all white cells derived from changed English cells. Then update EasyEyes.",
+  retranslate: "Retranslate the selected white cells. Then update EasyEyes.",
+  check: "Check all cells. No update.",
+  freshness: "Color stale translation text red",
+  tabulate: "Tabulate needed translations",
+  import: "Read new translations",
+  compare: "Compare latest EasyEyes copy with this spreadsheet",
+  audit: "Run International Phrases audit",
+  history: "View International Phrases audit history",
+};
+
+function executionTimeoutScript_(action) {
+  return `
+    let openingTimeoutDialog = false;
+
+    function withExecutionTimeoutHandler(success, failure, beforeTimeout) {
+      return google.script.run
+        .withSuccessHandler(success)
+        .withFailureHandler(error => {
+          if (!${EXECUTION_TIMEOUT_PATTERN}.test(error && error.message || '')) {
+            failure(error);
+            return;
+          }
+          if (openingTimeoutDialog || (beforeTimeout && !beforeTimeout())) return;
+          openingTimeoutDialog = true;
+          // Keep the old iframe alive until Sheets opens its replacement.
+          google.script.run
+            .withFailureHandler(openError => {
+              openingTimeoutDialog = false;
+              failure(openError);
+            })
+            .showPhrasesTimeoutDialog(${JSON.stringify(action)});
+        });
+    }
+  `;
+}
+
+function showPhrasesTimeoutDialog(action) {
+  if (!Object.hasOwn(PHRASES_MENU_LABELS, action))
+    throw new Error("Unknown International Phrases menu action.");
+  var message =
+    "Google Sheets limits Apps Script runs to six minutes in most accounts. " +
+    "The " + PHRASES_MENU_LABELS[action] + " action reached the execution time limit. " +
+    "Partial changes might have been saved before time ran out. Try running the action again.";
+  var html = `<!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <style>
+        body { margin: 16px; color: #202124; font: 14px/1.5 Arial, sans-serif; }
+        button { font: inherit; padding: 6px 16px; }
+      </style>
+    </head>
+    <body>
+      <p>${message}</p>
+      <button type="button" onclick="google.script.host.close()">Close</button>
+    </body>
+    </html>`;
+  var ui = SpreadsheetApp.getUi();
+  var output = HtmlService.createHtmlOutput(html).setWidth(460).setHeight(220);
+  var title = "Execution time limit reached";
+  ui.showModalDialog(output, title);
+}
+
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu("EasyEyes")
     .addItem(
-      "Retranslate all white cells derived from changed English cells. Then update EasyEyes.",
-      "updatePhrases",
+      PHRASES_MENU_LABELS.update,
+      "showPhrasesUpdateDialog",
     )
     .addItem(
-      "Retranslate the selected white cells. Then update EasyEyes.",
-      "retranslateSelectedCells",
+      PHRASES_MENU_LABELS.retranslate,
+      "showSelectedPhrasesUpdateDialog",
     )
-    .addItem("Check all cells. No update.", "checkPhraseKeys")
-    .addItem("Color stale translation text red", "colorStaleTranslationTextRed")
-    .addItem("Tabulate needed translations", "tabulateNeededTranslations")
-    .addItem("Read new translations", "readNewTranslations")
+    .addItem(PHRASES_MENU_LABELS.check, "showPhrasesCheckDialog")
+    .addItem(PHRASES_MENU_LABELS.freshness, "showPhrasesFreshnessDialog")
+    .addItem(PHRASES_MENU_LABELS.tabulate, "showPhrasesTabulationDialog")
+    .addItem(PHRASES_MENU_LABELS.import, "showPhrasesImportDialog")
     .addItem(
-      "Compare latest EasyEyes copy with this spreadsheet",
-      "compareLatestEasyEyesCopy",
+      PHRASES_MENU_LABELS.compare,
+      "showPhrasesComparisonDialog",
     )
-    .addItem("Run International Phrases audit", "requestPhrasesAudit")
+    .addItem(PHRASES_MENU_LABELS.audit, "showPhrasesAuditRequestDialog")
     .addItem(
-      "View International Phrases audit history",
+      PHRASES_MENU_LABELS.history,
       "showPhrasesAuditHistory",
     )
     .addToUi();
 }
 
-function requestPhrasesAudit() {
+function requestPhrasesAudit(report) {
+  report = report || notify;
   try {
     var secret =
       PropertiesService.getScriptProperties().getProperty("PHRASES_SECRET");
@@ -101,7 +169,7 @@ function requestPhrasesAudit() {
     if (response.getResponseCode() === 409) {
       var active = JSON.parse(response.getContentText());
       if (active.code === "audit_in_progress" && active.id) {
-        notify(
+        report(
           "A previous International Phrases audit is still running. " +
             "Please wait for it to finish before requesting another audit. " +
             "Run ID: " +
@@ -120,15 +188,15 @@ function requestPhrasesAudit() {
     if (!result.id || result.status !== "queued") {
       throw new Error("The audit service returned an invalid response.");
     }
-    notify(
+    report(
       "International Phrases audit requested. Run ID: " + result.id,
       "success",
     );
   } catch (error) {
-    notify(
-      "Could not request the International Phrases audit.\n\n" +
-        (error && error.message ? error.message : String(error)),
-      "error",
+    reportPhrasesActionError_(
+      report,
+      error,
+      "Could not request the International Phrases audit.\n\n",
     );
   }
 }
@@ -417,12 +485,16 @@ function buildPhrasesAuditHistoryHtml() {
             warning.className = mismatchCount ? "warning" : "warning hidden";
           }
 
+          ${executionTimeoutScript_("history")}
+          let closed = false;
+          window.addEventListener("pagehide", () => { closed = true; ++activeRunRequest; });
+
           function loadRun(runId) {
             var requestNumber = ++activeRunRequest;
             document.getElementById("content").className = "hidden";
             setStatus("Loading selected audit report…", false);
-            google.script.run
-              .withSuccessHandler(function (result) {
+            withExecutionTimeoutHandler(
+              function (result) {
                 if (requestNumber !== activeRunRequest) return;
                 selectedReport = result;
                 if (!result.findings) {
@@ -432,18 +504,20 @@ function buildPhrasesAuditHistoryHtml() {
                 setStatus("Report generated " + formatDate(result.run.generatedAt), false);
                 document.getElementById("content").className = "";
                 renderReport();
-              })
-              .withFailureHandler(function (error) {
+              },
+              function (error) {
                 if (requestNumber !== activeRunRequest) return;
                 setStatus("Could not load this report: " + (error.message || error), true);
-              })
-              .getPhrasesAuditRun(runId);
+              },
+              () => !closed && requestNumber === activeRunRequest,
+            ).getPhrasesAuditRun(runId);
           }
 
           keySearch.addEventListener("input", renderReport);
           runSelect.addEventListener("change", function () { loadRun(runSelect.value); });
-          google.script.run
-            .withSuccessHandler(function (result) {
+          withExecutionTimeoutHandler(
+            function (result) {
+              if (closed) return;
               var runs = result.runs || [];
               if (!runs.length) { setStatus("No audit runs have been saved yet.", false); return; }
               runs.forEach(function (run) {
@@ -456,11 +530,12 @@ function buildPhrasesAuditHistoryHtml() {
               runSelect.value = (latestCompleted || runs[0]).id;
               runSelect.disabled = false;
               loadRun(runSelect.value);
-            })
-            .withFailureHandler(function (error) {
-              setStatus("Could not load audit runs: " + (error.message || error), true);
-            })
-            .listPhrasesAuditRuns();
+            },
+            function (error) {
+              if (!closed) setStatus("Could not load audit runs: " + (error.message || error), true);
+            },
+            () => !closed,
+          ).listPhrasesAuditRuns();
         </script>
       </body>
     </html>
@@ -663,18 +738,19 @@ function fetchPhraseAuditJson(url, description) {
   return JSON.parse(response.getContentText());
 }
 
-function compareLatestEasyEyesCopy() {
+function compareLatestEasyEyesCopy(report) {
+  report = report || notify;
   try {
     var spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = spreadsheet.getSheetByName("Translations");
     if (!sheet) {
-      notify('Sheet "Translations" not found.');
+      report('Sheet "Translations" not found.');
       return;
     }
 
     var rows = sheet.getDataRange().getDisplayValues();
     if (rows.length < 2 || rows[0].indexOf("EE_LanguageCode") === -1) {
-      notify('No phrase data or required column "EE_LanguageCode" was found.');
+      report('No phrase data or required column "EE_LanguageCode" was found.');
       return;
     }
 
@@ -711,11 +787,12 @@ function compareLatestEasyEyesCopy() {
       HtmlService.createHtmlOutput(html).setWidth(1000).setHeight(700),
       "International Phrases audit",
     );
+    return true;
   } catch (error) {
-    notify(
-      "Could not compare International Phrases with Firebase.\n\n" +
-        (error && error.message ? error.message : String(error)),
-      "error",
+    reportPhrasesActionError_(
+      report,
+      error,
+      "Could not compare International Phrases with Firebase.\n\n",
     );
   }
 }
@@ -1002,6 +1079,143 @@ function getSpinnerProgress() {
   return CacheService.getUserCache().get("spinnerProgress") || "";
 }
 
+function showPhrasesUpdateDialog() { showPhrasesActionDialog_("update"); }
+
+function showSelectedPhrasesUpdateDialog() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Translations");
+  var selection = sheet && sheet.getActiveRangeList();
+  var ranges = selection ? selection.getRanges().map(function (range) {
+    return range.getA1Notation();
+  }) : [];
+  showPhrasesActionDialog_("retranslate", ranges);
+}
+
+function showPhrasesCheckDialog() { showPhrasesActionDialog_("check"); }
+function showPhrasesFreshnessDialog() { showPhrasesActionDialog_("freshness"); }
+function showPhrasesTabulationDialog() { showPhrasesActionDialog_("tabulate"); }
+function showPhrasesComparisonDialog() { showPhrasesActionDialog_("compare"); }
+function showPhrasesAuditRequestDialog() { showPhrasesActionDialog_("audit"); }
+
+function showPhrasesImportDialog() {
+  try {
+    var url = promptForReturnedTranslations_();
+    if (url !== null) showPhrasesActionDialog_("import", url);
+  } catch (error) {
+    notify("Translation import failed: " + error.message, "error");
+  }
+}
+
+function showPhrasesActionDialog_(action, input) {
+  var progressId =
+    action === "update" || action === "retranslate" ? Utilities.getUuid() : "";
+  var html = `<!doctype html>
+    <html lang="en">
+    <head><meta charset="utf-8">
+      <style>
+        body { margin: 16px; color: #202124; font: 14px/1.5 Arial, sans-serif; }
+        #spinner { display: inline-block; width: 16px; height: 16px;
+          margin-right: 8px; vertical-align: middle; border: 2px solid #dadce0;
+          border-top-color: #1a73e8; border-radius: 50%; animation: spin .8s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { #spinner { animation: none; } }
+      </style>
+    </head>
+    <body>
+      <p id="progress" role="status"><span id="spinner" aria-hidden="true"></span>Loading...</p>
+      <p id="detail" aria-live="polite"></p>
+      <script>
+        ${executionTimeoutScript_(action)}
+        const progressId = ${JSON.stringify(progressId)};
+        let waiting = true;
+        let closed = false;
+        let timer;
+
+        function stopProgress() {
+          waiting = false;
+          clearTimeout(timer);
+        }
+        window.addEventListener("pagehide", () => {
+          closed = true;
+          stopProgress();
+        });
+        function scheduleProgress() {
+          if (waiting && progressId) timer = setTimeout(pollProgress, 2000);
+        }
+        function pollProgress() {
+          if (!waiting) return;
+          google.script.run.withSuccessHandler(text => {
+            if (!waiting) return;
+            document.getElementById('detail').textContent = text;
+            scheduleProgress();
+          }).withFailureHandler(scheduleProgress).getPhrasesUpdateProgress(progressId);
+        }
+        function showResult(result) {
+          if (closed) return;
+          stopProgress();
+          if (result && result.reportOpened) return;
+          const runner = google.script.run;
+          google.script.host.close();
+          if (result) runner.notify(result.message, result.type, result.options);
+        }
+        withExecutionTimeoutHandler(
+          showResult,
+          error => showResult({ message: error && error.message || 'The action was interrupted.', type: 'error', options: {} }),
+          () => {
+            if (!waiting) return false;
+            stopProgress();
+            return true;
+          },
+        ).runPhrasesMenuAction(${JSON.stringify(action)}, progressId, ${JSON.stringify(input ?? null).replace(/</g, "\\u003c")});
+        scheduleProgress();
+      </script>
+    </body>
+    </html>`;
+  SpreadsheetApp.getUi().showModalDialog(
+    HtmlService.createHtmlOutput(html).setWidth(460).setHeight(145),
+    PHRASES_MENU_LABELS[action],
+  );
+}
+
+function phrasesUpdateProgressKey_(progressId) {
+  return "phrasesUpdateProgress:" + progressId;
+}
+
+function getPhrasesUpdateProgress(progressId) {
+  return CacheService.getUserCache().get(phrasesUpdateProgressKey_(progressId)) || "";
+}
+
+function reportPhrasesActionError_(report, error, prefix) {
+  var message = error && error.message ? error.message : String(error);
+  if (report !== notify && EXECUTION_TIMEOUT_PATTERN.test(message)) throw error;
+  report((prefix || "") + message, "error");
+}
+
+function runPhrasesMenuAction(action, progressId, input) {
+  var result;
+  function report(message, type, options) {
+    result = { message: message, type: type || "warning", options: options || {} };
+  }
+  var options = { report: report };
+  if (progressId) options.progressKey = phrasesUpdateProgressKey_(progressId);
+  switch (action) {
+    case "update": updatePhrases(options); break;
+    case "retranslate":
+      options.selectedRanges = input;
+      retranslateSelectedCells(options);
+      break;
+    case "check": checkPhraseKeys(report); break;
+    case "freshness": colorStaleTranslationTextRed(null, report); break;
+    case "tabulate": tabulateNeededTranslations(report); break;
+    case "import": readTranslationsFromUrl_(input, report); break;
+    case "compare":
+      if (compareLatestEasyEyesCopy(report)) return { reportOpened: true };
+      break;
+    case "audit": requestPhrasesAudit(report); break;
+    default: throw new Error("Unknown International Phrases menu action.");
+  }
+  return result || null;
+}
+
 function shouldShowPhrasesSuccess(options) {
   return !(options && options.suppressSuccessNotification);
 }
@@ -1037,10 +1251,12 @@ function fullResyncPhrases() {
 }
 
 function pushPhrases(isFullResync, options) {
+  var report = (options && options.report) || notify;
+  var progressKey = options && options.progressKey;
   var secret =
     PropertiesService.getScriptProperties().getProperty("PHRASES_SECRET");
   if (!secret) {
-    notify(
+    report(
       "PHRASES_SECRET is not set in Script Properties. " +
         "Add it under File > Project settings > Script properties.",
     );
@@ -1050,7 +1266,7 @@ function pushPhrases(isFullResync, options) {
   var sheet =
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Translations");
   if (!sheet) {
-    notify('Sheet "Translations" not found.');
+    report('Sheet "Translations" not found.');
     return;
   }
 
@@ -1062,7 +1278,7 @@ function pushPhrases(isFullResync, options) {
   // Pre-flight: refuse to update if any phrase key is duplicated.
   var duplicateKeys = findDuplicateKeys(rows);
   if (duplicateKeys.length > 0) {
-    notify(
+    report(
       "EasyEyes was NOT updated.\n\n" +
         "The International Phrases has duplicate phrase keys. Each key must be " +
         "unique. Please remove or rename the following duplicate key(s) and " +
@@ -1084,7 +1300,7 @@ function pushPhrases(isFullResync, options) {
   console.log("[phrases] Phase 1 response code: " + diffCode);
 
   if (diffCode !== 200) {
-    notify("Phrases diff failed (" + diffCode + "): " + diffText);
+    report("Phrases diff failed (" + diffCode + "): " + diffText);
     return;
   }
 
@@ -1134,7 +1350,7 @@ function pushPhrases(isFullResync, options) {
         },
       );
       if (retryVersionResponse.getResponseCode() !== 200) {
-        notify(
+        report(
           "Non-white update had a version conflict and the version re-fetch failed. Please try again.",
         );
         return;
@@ -1155,7 +1371,7 @@ function pushPhrases(isFullResync, options) {
     }
 
     if (nonWhiteCode !== 200) {
-      notify(
+      report(
         "Non-white values update failed (" +
           nonWhiteCode +
           "): " +
@@ -1168,7 +1384,7 @@ function pushPhrases(isFullResync, options) {
     try {
       nonWhiteResult = parseVerifiedPhrasesResult(nonWhiteText);
     } catch (e) {
-      notify(
+      report(
         "Fatal error: the phrases API did not verify the non-white update.\n\n" +
           e.message,
         "error",
@@ -1184,9 +1400,9 @@ function pushPhrases(isFullResync, options) {
   if (!changedKeys || changedKeys.length === 0) {
     if (shouldShowPhrasesSuccess(options)) {
       if (nonWhiteChanged) {
-        notify("Phrases updated. New version: " + currentVersion, "success");
+        report("Phrases updated. New version: " + currentVersion, "success");
       } else {
-        notify("Phrases are up to date. No changes detected.", "success");
+        report("Phrases are up to date. No changes detected.", "success");
       }
     }
     return;
@@ -1232,11 +1448,11 @@ function pushPhrases(isFullResync, options) {
     });
   }
 
-  showSpinner();
+  if (!progressKey) showSpinner();
   for (var b = startBatch; b < totalBatches; b++) {
     if (totalBatches > 1) {
       CacheService.getUserCache().put(
-        "spinnerProgress",
+        progressKey || "spinnerProgress",
         b * BATCH_SIZE + " of " + allKeys.length + " phrases done",
         60,
       );
@@ -1293,7 +1509,7 @@ function pushPhrases(isFullResync, options) {
         },
       );
       if (retryVersion.getResponseCode() !== 200) {
-        notify(
+        report(
           "Batch " +
             (b + 1) +
             " of " +
@@ -1329,7 +1545,7 @@ function pushPhrases(isFullResync, options) {
         errMsg = translateText;
       }
       var latestVersion = fetchLatestPublishedPhrasesVersion(newVersion);
-      notify(
+      report(
         formatPhrasesBatchFailure({
           batchNumber: b + 1,
           totalBatches: totalBatches,
@@ -1347,7 +1563,7 @@ function pushPhrases(isFullResync, options) {
     if (translateCode !== 200) {
       var translateFailure = classifyPhrasesApiFailure(translateText);
       var latestVersion = fetchLatestPublishedPhrasesVersion(newVersion);
-      notify(
+      report(
         formatPhrasesBatchFailure({
           batchNumber: b + 1,
           totalBatches: totalBatches,
@@ -1367,7 +1583,7 @@ function pushPhrases(isFullResync, options) {
     try {
       translateResult = parseVerifiedPhrasesResult(translateText);
     } catch (e) {
-      notify(
+      report(
         "Fatal error: the phrases API did not verify batch " +
           (b + 1) +
           ".\n\n" +
@@ -1383,7 +1599,7 @@ function pushPhrases(isFullResync, options) {
     try {
       writeAndVerifySheetValues(sheet, writes);
     } catch (e) {
-      notify(
+      report(
         "Fatal error: EasyEyes saved the phrase version, but the spreadsheet write-back could not be verified.\n\n" +
           e.message +
           "\n\nVerified partial writes were left in place. Retry the operation safely.",
@@ -1405,25 +1621,27 @@ function pushPhrases(isFullResync, options) {
   // Warning: keys with no translatable target cells
   var missingKeys = findMissingTranslatableKeys(colorMask, changedKeys);
   if (missingKeys.length > 0) {
-    notify(
+    report(
       "Warning: the following phrase keys have no translatable (white) " +
         "target-language cells and were not translated:\n" +
         missingKeys.join(", "),
     );
   } else if (shouldShowPhrasesSuccess(options)) {
     var label = isFullResync ? "Full Resync" : "update";
-    notify(
+    report(
       "Phrases " + label + " complete. New version: " + newVersion,
       "success",
     );
   }
 }
 
-function retranslateSelectedCells() {
+function retranslateSelectedCells(options) {
+  var report = (options && options.report) || notify;
+  var progressKey = options && options.progressKey;
   var secret =
     PropertiesService.getScriptProperties().getProperty("PHRASES_SECRET");
   if (!secret) {
-    notify(
+    report(
       "PHRASES_SECRET is not set in Script Properties. " +
         "Add it under File > Project settings > Script properties.",
     );
@@ -1433,7 +1651,7 @@ function retranslateSelectedCells() {
   var sheet =
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Translations");
   if (!sheet) {
-    notify('Sheet "Translations" not found.');
+    report('Sheet "Translations" not found.');
     return;
   }
 
@@ -1443,7 +1661,7 @@ function retranslateSelectedCells() {
   var activeLanguages = extractActiveLanguages(rows);
 
   if (rows.length < 2) {
-    notify("No data found in the International Phrases.");
+    report("No data found in the International Phrases.");
     return;
   }
 
@@ -1451,15 +1669,18 @@ function retranslateSelectedCells() {
   var keyIdx = header.indexOf("EE_LanguageCode");
   var enIdx = header.indexOf("en");
   if (keyIdx === -1 || enIdx === -1) {
-    notify(
+    report(
       'Required columns "EE_LanguageCode" and "en" not found in header row.',
     );
     return;
   }
 
-  var rangeList = sheet.getActiveRangeList();
+  var selectedRanges = options && options.selectedRanges;
+  var rangeList = selectedRanges
+    ? selectedRanges.length && sheet.getRangeList(selectedRanges)
+    : sheet.getActiveRangeList();
   if (!rangeList) {
-    notify("No cells selected.");
+    report("No cells selected.");
     return;
   }
   var ranges = rangeList.getRanges();
@@ -1514,7 +1735,7 @@ function retranslateSelectedCells() {
       : "";
 
   if (whiteCells.length === 0) {
-    notify(
+    report(
       "No translatable cells found in selection." +
         (nonWhiteWarning ? "\n\n" + nonWhiteWarning : ""),
     );
@@ -1529,7 +1750,7 @@ function retranslateSelectedCells() {
     },
   );
   if (versionResponse.getResponseCode() !== 200) {
-    notify("Failed to fetch current phrase version. Please try again.");
+    report("Failed to fetch current phrase version. Please try again.");
     return;
   }
   var currentVersion = JSON.parse(versionResponse.getContentText()).version;
@@ -1573,11 +1794,11 @@ function retranslateSelectedCells() {
     });
   }
 
-  showSpinner();
+  if (!progressKey) showSpinner();
   for (var b = startBatch; b < totalBatches; b++) {
     if (totalBatches > 1) {
       CacheService.getUserCache().put(
-        "spinnerProgress",
+        progressKey || "spinnerProgress",
         b * BATCH_SIZE + " of " + allKeys.length + " phrases done",
         60,
       );
@@ -1637,7 +1858,7 @@ function retranslateSelectedCells() {
         },
       );
       if (retryVersion.getResponseCode() !== 200) {
-        notify(
+        report(
           "Batch " +
             (b + 1) +
             " of " +
@@ -1670,7 +1891,7 @@ function retranslateSelectedCells() {
     if (responseCode !== 200) {
       var responseFailure = classifyPhrasesApiFailure(responseText);
       var latestVersion = fetchLatestPublishedPhrasesVersion(currentVersion);
-      notify(
+      report(
         formatPhrasesBatchFailure({
           batchNumber: b + 1,
           totalBatches: totalBatches,
@@ -1690,7 +1911,7 @@ function retranslateSelectedCells() {
     try {
       result = parseVerifiedPhrasesResult(responseText);
     } catch (e) {
-      notify(
+      report(
         "Fatal error: the phrases API did not verify batch " +
           (b + 1) +
           ".\n\n" +
@@ -1705,7 +1926,7 @@ function retranslateSelectedCells() {
     try {
       writeAndVerifySheetValues(sheet, writes);
     } catch (e) {
-      notify(
+      report(
         "Fatal error: EasyEyes saved the phrase version, but the spreadsheet write-back could not be verified.\n\n" +
           e.message +
           "\n\nVerified partial writes were left in place. Retry the operation safely.",
@@ -1724,7 +1945,7 @@ function retranslateSelectedCells() {
   }
 
   clearPhrasesCheckpoint();
-  notify(
+  report(
     "Translated " +
       totalCellCount +
       " cell(s). New version: " +
@@ -2043,11 +2264,12 @@ function classifyPhrasesApiFailure(responseText) {
   };
 }
 
-function checkPhraseKeys() {
+function checkPhraseKeys(report) {
+  report = report || notify;
   var sheet =
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Translations");
   if (!sheet) {
-    notify('Sheet "Translations" not found.');
+    report('Sheet "Translations" not found.');
     return;
   }
 
@@ -2055,12 +2277,12 @@ function checkPhraseKeys() {
   var rows = dataRange.getDisplayValues();
   var backgrounds = dataRange.getBackgrounds();
   if (rows.length < 2) {
-    notify("No data found in the International Phrases.");
+    report("No data found in the International Phrases.");
     return;
   }
 
   if (rows[0].indexOf("EE_LanguageCode") === -1) {
-    notify('Required column "EE_LanguageCode" not found in header row.');
+    report('Required column "EE_LanguageCode" not found in header row.');
     return;
   }
 
@@ -2083,14 +2305,14 @@ function checkPhraseKeys() {
   });
 
   if (sections.length === 0) {
-    notify(
+    report(
       "No potential problems found in the International Phrases.",
       "success",
     );
     return;
   }
 
-  notify(
+  report(
     "Found potential problems in the International Phrases:\n\n" +
       sections.join("\n\n"),
   );
@@ -2509,7 +2731,8 @@ function fetchFreshness(rows, secret) {
   return results;
 }
 
-function colorStaleTranslationTextRed(successMessage) {
+function colorStaleTranslationTextRed(successMessage, report) {
+  report = report || notify;
   try {
     var secret =
       PropertiesService.getScriptProperties().getProperty("PHRASES_SECRET");
@@ -2520,19 +2743,21 @@ function colorStaleTranslationTextRed(successMessage) {
     if (!sheet) throw new Error('Sheet "Translations" not found.');
     var range = sheet.getDataRange();
     var rows = range.getDisplayValues();
-    showSpinner("Checking translation freshness…", "Checking freshness …");
+    if (report === notify) {
+      showSpinner("Checking translation freshness…", "Checking freshness …");
+    }
     var colors = planFreshnessFontColors(
       rows,
       range.getFontColors(),
       fetchFreshness(rows, secret),
     );
     range.setFontColors(colors);
-    notify(
+    report(
       successMessage || "Translation freshness colors updated.",
       "success",
     );
   } catch (e) {
-    notify(e.message, "error");
+    reportPhrasesActionError_(report, e);
   }
 }
 
@@ -2654,7 +2879,8 @@ function applyCompactTranslationPlan(sheet, plan) {
   });
 }
 
-function tabulateNeededTranslations() {
+function tabulateNeededTranslations(report) {
+  report = report || notify;
   try {
     var secret =
       PropertiesService.getScriptProperties().getProperty("PHRASES_SECRET");
@@ -2663,10 +2889,12 @@ function tabulateNeededTranslations() {
     var source = SpreadsheetApp.getActiveSpreadsheet();
     var sourceSheet = source.getSheetByName("Translations");
     if (!sourceSheet) throw new Error('Sheet "Translations" not found.');
-    showSpinner(
-      "Creating translation request…",
-      "Creating translation request …",
-    );
+    if (report === notify) {
+      showSpinner(
+        "Creating translation request…",
+        "Creating translation request …",
+      );
+    }
     var sourceRange = sourceSheet.getDataRange();
     var rows = sourceRange.getDisplayValues();
     var backgrounds = sourceRange.getBackgrounds();
@@ -2693,11 +2921,11 @@ function tabulateNeededTranslations() {
       throw new Error('Copied spreadsheet has no "Translations" sheet.');
     applyCompactTranslationPlan(copySheet, plan);
     var copyUrl = copy.getUrl();
-    notify("Translation request created: " + copyUrl, "success", {
+    report("Translation request created: " + copyUrl, "success", {
       linkUrl: copyUrl,
     });
   } catch (e) {
-    notify(e.message, "error");
+    reportPhrasesActionError_(report, e);
   }
 }
 
@@ -2817,16 +3045,28 @@ function writeAndVerifyImportedCells(sheet, writes) {
   }
 }
 
+function promptForReturnedTranslations_() {
+  var ui = SpreadsheetApp.getUi();
+  var prompt = ui.prompt(
+    "Read new translations",
+    "Paste the returned Google Sheets URL.",
+    ui.ButtonSet.OK_CANCEL,
+  );
+  return prompt.getSelectedButton() === ui.Button.OK ? prompt.getResponseText() : null;
+}
+
 function readNewTranslations() {
   try {
-    var ui = SpreadsheetApp.getUi();
-    var prompt = ui.prompt(
-      "Read new translations",
-      "Paste the returned Google Sheets URL.",
-      ui.ButtonSet.OK_CANCEL,
-    );
-    if (prompt.getSelectedButton() !== ui.Button.OK) return;
-    var returned = SpreadsheetApp.openByUrl(prompt.getResponseText().trim());
+    var url = promptForReturnedTranslations_();
+    if (url !== null) readTranslationsFromUrl_(url, notify);
+  } catch (e) {
+    notify("Translation import failed: " + e.message, "error");
+  }
+}
+
+function readTranslationsFromUrl_(url, report) {
+  try {
+    var returned = SpreadsheetApp.openByUrl(url.trim());
     var compactSheet = returned.getSheetByName("Translations");
     if (!compactSheet)
       throw new Error('Returned spreadsheet has no "Translations" sheet.');
@@ -2842,7 +3082,7 @@ function readNewTranslations() {
       currentRange.getDisplayValues(),
     );
     if (validation.conflicts.length) {
-      notify(
+      report(
         "English sources differ. No translations were imported.\n\n" +
           formatEnglishConflicts(validation.conflicts),
         "error",
@@ -2850,16 +3090,17 @@ function readNewTranslations() {
       return;
     }
     if (!validation.incoming.length) {
-      notify("No non-white translations were found in the returned sheet.");
+      report("No non-white translations were found in the returned sheet.");
       return;
     }
     importValidatedTranslations(
       returned.getId(),
       destinationSheet,
       validation.incoming,
+      report,
     );
   } catch (e) {
-    notify("Translation import failed: " + e.message, "error");
+    reportPhrasesActionError_(report, e, "Translation import failed: ");
   }
 }
 
@@ -2889,7 +3130,8 @@ function buildTranslationImportPayload(
   };
 }
 
-function importValidatedTranslations(spreadsheetId, sheet, incoming) {
+function importValidatedTranslations(spreadsheetId, sheet, incoming, report) {
+  report = report || notify;
   var secret =
     PropertiesService.getScriptProperties().getProperty("PHRASES_SECRET");
   if (!secret)
@@ -3001,7 +3243,7 @@ function importValidatedTranslations(spreadsheetId, sheet, incoming) {
     });
   }
   clearImportCheckpoint();
-  notify(
+  report(
     "Imported " +
       incoming.length +
       " translation cell(s). New version: " +
