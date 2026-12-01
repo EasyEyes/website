@@ -85,14 +85,9 @@ test("A6–A7: each submission sends directly to Mailtrap and reports an uncerta
   assert.match(body.text, /<script>& request/);
   assert.match(body.html, /project &lt;a&gt;/);
   assert.match(body.text, /_prolific1ProjectID: project <a>/);
-  assert.match(
-    body.html,
-    /href="https:\/\/app\.prolific\.com\/researcher\/studies\/active"/,
-  );
-  assert.match(
-    body.text,
-    /https:\/\/app\.prolific\.com\/researcher\/studies\/active/,
-  );
+  const teamUrl = `https://app.prolific.com/researcher/workspaces/${details.workspaceId}/team`;
+  assert.ok(body.html.includes(`<a href="${teamUrl}">Open Prolific</a>`));
+  assert.ok(body.text.endsWith(teamUrl));
   assert.deepEqual(body.to, [{ email: details.ownerEmail }]);
   assert.deepEqual(body.from, {
     name: "EasyEyes",

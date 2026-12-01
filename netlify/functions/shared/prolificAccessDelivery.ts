@@ -5,8 +5,6 @@ type DeliveryConfig = {
   sender?: string;
 };
 
-const prolificUrl = "https://app.prolific.com/researcher/studies/active";
-
 const escapeHtml = (text: string) =>
   text.replace(
     /[&<>"']/g,
@@ -21,13 +19,14 @@ const escapeHtml = (text: string) =>
   );
 
 function mailBody(sender: string, details: AccessDetails, note: string) {
-  const { projectId, requesterEmail, ownerEmail } = details;
+  const { projectId, workspaceId, requesterEmail, ownerEmail } = details;
+  const prolificUrl = `https://app.prolific.com/researcher/workspaces/${encodeURIComponent(workspaceId)}/team`;
   const lines = [
     `${requesterEmail} requested access to the EasyEyes Prolific workspace.`,
     `_prolific1ProjectID: ${projectId}`,
     `Project owner: ${ownerEmail}`,
     ...(note ? [`Note: ${note}`] : []),
-    "Open Prolific, select the EasyEyes workspace, then use Team to manage the invitation.",
+    "Use the Team page in Prolific to manage the invitation.",
   ];
   return JSON.stringify({
     from: { name: "EasyEyes", email: sender },

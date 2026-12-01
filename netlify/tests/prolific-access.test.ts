@@ -116,6 +116,7 @@ test("A6–A9: submission revalidates access and passes only verified contacts t
     ["", "Please add me."].map((note) => ({
       details: {
         projectId: "project a",
+        workspaceId: "workspace",
         requesterEmail: "Scientist@example.com",
         ownerEmail: "owner@example.com",
       },

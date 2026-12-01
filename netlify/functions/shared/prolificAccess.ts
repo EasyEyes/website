@@ -6,6 +6,7 @@ type AccessConfig = {
 
 export type AccessDetails = {
   projectId: string;
+  workspaceId: string;
   requesterEmail: string;
   ownerEmail: string;
 };
@@ -230,7 +231,7 @@ export function createAccessHandler(
         ownerEmail: workspaceOwner.email,
       };
       if (deliver) {
-        const outcome = await deliver(contact, note.trim());
+        const outcome = await deliver({ ...contact, workspaceId }, note.trim());
         return response(outcome ?? "accepted");
       }
       return Response.json(
