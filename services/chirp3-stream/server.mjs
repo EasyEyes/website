@@ -2,10 +2,12 @@ import { createServer } from "node:http";
 import { WebSocketServer, WebSocket } from "ws";
 import {
   chirp3StreamUrl,
+  geminiLiveStreamUrl,
   verifyChirp3Ticket,
 } from "../../netlify/functions/shared/chirp3Ticket.ts";
 import { isAllowedOrigin } from "../../netlify/functions/shared/cors.ts";
 import { buildRecognitionRequest } from "./config.mjs";
+import { buildGeminiSetup, GEMINI_LIVE_MODEL } from "./geminiLive.mjs";
 
 const MAX_AUDIO_MESSAGE = 24000;
 const MAX_BUFFER = 256 * 1024;
@@ -20,6 +22,7 @@ export function createChirp3Server({
   maxConnections = 80,
   maxStreamMs = 290000,
   finalizationMs = 290000,
+  gemini,
 }) {
   if (
     !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(project ?? "") ||
@@ -38,7 +41,41 @@ export function createChirp3Server({
     finalizationMs > 290000
   )
     throw new Error("Invalid Chirp 3 server configuration.");
-  const audience = chirp3StreamUrl(publicUrl);
+  const routes = new Map([
+    [
+      "/v1/stream",
+      {
+        provider: "chirp3",
+        model: "chirp_3",
+        audience: chirp3StreamUrl(publicUrl),
+        ticketSecret,
+        createStream,
+        buildRequest: (message) =>
+          buildRecognitionRequest(project, location, message),
+        maxPendingAudioWrites: MAX_PENDING_AUDIO_WRITES,
+      },
+    ],
+  ]);
+  if (gemini) {
+    if (
+      !["eu", "us"].includes(gemini.location) ||
+      typeof gemini.ticketSecret !== "string" ||
+      gemini.ticketSecret.length < 32 ||
+      gemini.ticketSecret === ticketSecret ||
+      typeof gemini.createStream !== "function"
+    )
+      throw new Error("Invalid Gemini Live relay configuration.");
+    routes.set("/v1/gemini/stream", {
+      provider: "gemini-live",
+      model: GEMINI_LIVE_MODEL,
+      audience: geminiLiveStreamUrl(gemini.publicUrl),
+      ticketSecret: gemini.ticketSecret,
+      createStream: gemini.createStream,
+      buildRequest: (message) =>
+        buildGeminiSetup(project, gemini.location, message),
+      maxPendingAudioWrites: 64,
+    });
+  }
   const server = createServer((request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.writeHead(request.url === "/health" ? 200 : 404);
@@ -54,7 +91,7 @@ export function createChirp3Server({
   server.on("upgrade", (request, socket, head) => {
     socket.on("error", () => socket.destroy());
     if (
-      request.url !== "/v1/stream" ||
+      !routes.has(request.url) ||
       !isAllowedOrigin(request.headers.origin) ||
       sockets.clients.size >= maxConnections
     ) {
@@ -66,6 +103,7 @@ export function createChirp3Server({
     );
   });
   sockets.on("connection", (ws, request) => {
+    const route = routes.get(request.url);
     let stream, recognitionRequest, utteranceId;
     let phase = "authenticating";
     let pendingAudioWrites = 0;
@@ -106,7 +144,7 @@ export function createChirp3Server({
       ws.close(1000, "speech-complete");
     };
     const openGoogleStream = () => {
-      stream = createStream();
+      stream = route.createStream();
       stream.on("error", (error) =>
         fail(
           error?.code === 8
@@ -191,7 +229,7 @@ export function createChirp3Server({
             totalAudioBytes > (now - audioStartedAt + 2000) * 32
           )
             throw new Error("Audio backlog exceeded.");
-          if (pendingAudioWrites >= MAX_PENDING_AUDIO_WRITES) {
+          if (pendingAudioWrites >= route.maxPendingAudioWrites) {
             fail("providerUnavailable");
             return;
           }
@@ -217,19 +255,15 @@ export function createChirp3Server({
         if (phase === "authenticating") {
           const claims = verifyChirp3Ticket(
             message.token,
-            ticketSecret,
-            audience,
+            route.ticketSecret,
+            route.audience,
             request.headers.origin,
           );
           const now = Math.floor(Date.now() / 1000);
           for (const [id, expiry] of usedTickets)
             if (expiry <= now) usedTickets.delete(id);
           if (usedTickets.has(claims.id)) throw new Error("Reused ticket.");
-          recognitionRequest = buildRecognitionRequest(
-            project,
-            location,
-            message,
-          );
+          recognitionRequest = route.buildRequest(message);
           usedTickets.set(claims.id, claims.expiresAt);
           utteranceId = message.utteranceId;
           clearTimeout(authTimer);
@@ -238,8 +272,8 @@ export function createChirp3Server({
           send({
             type: "ready",
             utteranceId,
-            provider: "chirp3",
-            model: "chirp_3",
+            provider: route.provider,
+            model: route.model,
             languageCode: message.languageCode,
             sampleRate: 16000,
           });
