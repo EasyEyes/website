@@ -85,6 +85,10 @@ test("A6–A7: each submission sends directly to Mailtrap and reports an uncerta
   assert.match(body.text, /<script>& request/);
   assert.match(body.html, /project &lt;a&gt;/);
   assert.match(body.text, /_prolific1ProjectID: project <a>/);
+  const invitationInstructions =
+    "To grant access, open Prolific, select the EasyEyes workspace, then use Team to manage the invitation.";
+  assert.ok(body.html.includes(`<p>${invitationInstructions}</p>`));
+  assert.ok(body.text.split("\n\n").includes(invitationInstructions));
   const teamUrl = `https://app.prolific.com/researcher/workspaces/${details.workspaceId}/team`;
   assert.ok(body.html.includes(`<a href="${teamUrl}">Open Prolific</a>`));
   assert.ok(body.text.endsWith(teamUrl));
