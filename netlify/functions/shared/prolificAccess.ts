@@ -2,7 +2,6 @@ type AccessConfig = {
   workspaceId?: string;
   ownerToken?: string;
   ownerEmail?: string;
-  rosterVerified: boolean;
 };
 
 export type AccessDetails = {
@@ -92,7 +91,7 @@ export function createAccessHandler(
       )
         throw new AccessError(400);
 
-      const { workspaceId, ownerToken, ownerEmail, rosterVerified } = config;
+      const { workspaceId, ownerToken, ownerEmail } = config;
       if (!workspaceId && !ownerToken && !ownerEmail && !deliver)
         return response("disabled");
       if (!id(workspaceId) || !ownerToken || !email(ownerEmail))
@@ -175,7 +174,6 @@ export function createAccessHandler(
       const member = users.find((user) =>
         sameEmail(user.email, requester.email),
       );
-      if (!rosterVerified) throw new AccessError(503);
       if (member?.id === requester.id) return response("member");
       if (member || users.some((user) => user.id === requester.id)) {
         throw new AccessError(503);
@@ -220,5 +218,4 @@ export const accessConfig = () => ({
   workspaceId: process.env.PROLIFIC_ACCESS_WORKSPACE_ID,
   ownerToken: process.env.PROLIFIC_ACCESS_OWNER_TOKEN,
   ownerEmail: process.env.PROLIFIC_ACCESS_OWNER_EMAIL,
-  rosterVerified: process.env.PROLIFIC_ACCESS_ROSTER_VERIFIED === "true",
 });

@@ -6,7 +6,6 @@ const config = {
   workspaceId: "workspace",
   ownerToken: "owner-secret",
   ownerEmail: "owner@example.com",
-  rosterVerified: true,
 };
 
 function fixture(
@@ -153,41 +152,13 @@ test("A6–A9: submission revalidates access and passes only verified contacts t
   assert.equal(delivered.length, 2);
 });
 
-test("A3: returns unavailable for timeouts and an unverified roster", async () => {
+test("A3: returns unavailable for upstream timeouts", async () => {
   const timedOut = createAccessHandler(config, async (_url, options) => {
     assert.ok(options.signal instanceof AbortSignal);
     assert.equal(options.redirect, "error");
     throw new DOMException("timed out", "TimeoutError");
   });
   assert.equal((await timedOut(request())).status, 503);
-
-  const unverified = createAccessHandler(
-    { ...config, rosterVerified: false },
-    async (url) => {
-      const route = new URL(url).pathname;
-      if (route === "/api/v1/users/me/") {
-        return Response.json({
-          id: "researcher",
-          email: "scientist@example.com",
-        });
-      }
-      if (route.startsWith("/api/v1/projects/")) {
-        return Response.json({
-          id: "project a",
-          workspace: "workspace",
-          owner: "owner",
-        });
-      }
-      return Response.json({
-        id: "workspace",
-        owner: "owner",
-        users: [{ id: "owner", email: config.ownerEmail }],
-      });
-    },
-  );
-  assert.deepEqual(await (await unverified(request())).json(), {
-    status: "unavailable",
-  });
 });
 
 test("A4: a scientist-visible project outside EasyEyes allows the legacy action", async () => {

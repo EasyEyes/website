@@ -52,7 +52,6 @@ test("A6–A7: each submission sends directly to Mailtrap and reports an uncerta
         workspaceId: details.workspaceId,
         ownerEmail: details.ownerEmail,
         ownerToken: "owner-secret",
-        rosterVerified: true,
       },
       prolific,
       createAccessDelivery(config, fetchStub),
