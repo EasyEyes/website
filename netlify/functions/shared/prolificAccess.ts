@@ -16,6 +16,14 @@ type Deliver = (
   note: string,
 ) => Promise<void | "accepted" | "delivery_unconfirmed">;
 
+type AccessFailure = {
+  stage: string;
+  reason: string;
+  status: number;
+  upstreamStatus?: number;
+  ownerProjectStatus?: number;
+};
+
 export class AccessError extends Error {
   constructor(readonly status: number) {
     super("Prolific access request failed");
@@ -75,9 +83,14 @@ export function createAccessHandler(
   config: AccessConfig,
   upstream: UpstreamFetch = fetch,
   deliver?: Deliver,
+  reportFailure?: (failure: AccessFailure) => void,
 ) {
   return async (request: Request) => {
     if (request.method !== "POST") return response("invalid_request", 405);
+    let stage = "request";
+    let reason = "validation_failed";
+    let upstreamStatus: number | undefined;
+    let ownerProjectStatus: number | undefined;
     try {
       const input = await readInput(request);
       const { projectId, note = "" } = input;
@@ -91,6 +104,7 @@ export function createAccessHandler(
       )
         throw new AccessError(400);
 
+      stage = "workspace_configuration";
       const { workspaceId, ownerToken, ownerEmail } = config;
       if (!workspaceId && !ownerToken && !ownerEmail && !deliver)
         return response("disabled");
@@ -100,7 +114,14 @@ export function createAccessHandler(
       if (!scientist || !/^Token [^\s,]+$/u.test(scientist))
         throw new ScientistAuthenticationError();
       const owner = `Token ${ownerToken}`;
-      const lookup = async (path: string, authorization: string) => {
+      const lookup = async (
+        step: string,
+        path: string,
+        authorization: string,
+      ) => {
+        stage = step;
+        reason = "upstream_request_failed";
+        upstreamStatus = undefined;
         const result = await upstream(
           `https://api.prolific.com/api/v1/${path}`,
           {
@@ -110,14 +131,23 @@ export function createAccessHandler(
           },
         );
         if (!result.ok) {
+          reason = "upstream_status";
+          upstreamStatus = result.status;
           throw new AccessError(
             [401, 403, 404, 429].includes(result.status) ? result.status : 503,
           );
         }
-        return result.json();
+        reason = "invalid_upstream_json";
+        const data = await result.json();
+        reason = "validation_failed";
+        return data;
       };
 
-      const requester = await lookup("users/me/", scientist).catch((error) => {
+      const requester = await lookup(
+        "scientist_identity",
+        "users/me/",
+        scientist,
+      ).catch((error) => {
         if (error instanceof AccessError && [401, 403].includes(error.status)) {
           throw new ScientistAuthenticationError();
         }
@@ -127,11 +157,16 @@ export function createAccessHandler(
         throw new AccessError(503);
 
       const projectPath = `projects/${encodeURIComponent(projectId)}/`;
-      const project = await lookup(projectPath, owner).catch((error) => {
+      const project = await lookup(
+        "owner_project_lookup",
+        projectPath,
+        owner,
+      ).catch((error) => {
         if (
           error instanceof AccessError &&
           [401, 403, 404].includes(error.status)
         ) {
+          ownerProjectStatus = upstreamStatus;
           return null;
         }
         throw error;
@@ -141,7 +176,11 @@ export function createAccessHandler(
       }
       if (project?.workspace !== workspaceId) {
         // Only expose an outside-workspace result for a scientist-visible project.
-        const visible = await lookup(projectPath, scientist);
+        const visible = await lookup(
+          "scientist_project_lookup",
+          projectPath,
+          scientist,
+        );
         if (
           visible?.id !== projectId ||
           !id(visible.workspace) ||
@@ -153,9 +192,11 @@ export function createAccessHandler(
       }
 
       const workspace = await lookup(
+        "workspace_lookup",
         `workspaces/${encodeURIComponent(workspaceId)}/`,
         owner,
       );
+      stage = "workspace_roster";
       const users = workspace?.users;
       if (
         workspace?.id !== workspaceId ||
@@ -167,10 +208,12 @@ export function createAccessHandler(
           users.length
       )
         throw new AccessError(503);
+      stage = "workspace_owner";
       const workspaceOwner = users.find((user) => user.id === workspace.owner);
       if (!workspaceOwner || !sameEmail(workspaceOwner.email, ownerEmail)) {
         throw new AccessError(503);
       }
+      stage = "scientist_membership";
       const member = users.find((user) =>
         sameEmail(user.email, requester.email),
       );
@@ -178,6 +221,7 @@ export function createAccessHandler(
       if (member || users.some((user) => user.id === requester.id)) {
         throw new AccessError(503);
       }
+      stage = "project_owner";
       if (project.owner !== workspaceOwner.id) throw new AccessError(503);
 
       const contact = {
@@ -198,12 +242,22 @@ export function createAccessHandler(
     } catch (error) {
       const status = error instanceof AccessError ? error.status : 503;
       if (status === 400) return response("invalid_request", 400);
-      if (status === 429) return response("unavailable", 429);
       // Only a rejected scientist credential should trigger token recovery.
       if (status === 401 && error instanceof ScientistAuthenticationError) {
         return response("invalid_token", 401);
       }
-      return response("unavailable", 503);
+      const responseStatus = status === 429 ? 429 : 503;
+      reportFailure?.({
+        stage,
+        reason:
+          error instanceof Error && error.name === "TimeoutError"
+            ? "upstream_timeout"
+            : reason,
+        status: responseStatus,
+        ...(upstreamStatus === undefined ? {} : { upstreamStatus }),
+        ...(ownerProjectStatus === undefined ? {} : { ownerProjectStatus }),
+      });
+      return response("unavailable", responseStatus);
     }
   };
 }

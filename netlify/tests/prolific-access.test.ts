@@ -16,6 +16,7 @@ function fixture(
     identityStatus = 200,
   } = {},
   deliver?: Parameters<typeof createAccessHandler>[2],
+  reportFailure?: Parameters<typeof createAccessHandler>[3],
 ) {
   const upstream = async (input: string, init: RequestInit) => {
     const route = new URL(input).pathname;
@@ -49,7 +50,7 @@ function fixture(
           ],
     });
   };
-  return createAccessHandler(config, upstream, deliver);
+  return createAccessHandler(config, upstream, deliver, reportFailure);
 }
 
 const request = (body: object = { projectId: "project a" }) =>
@@ -180,4 +181,36 @@ test("A4: a scientist-visible project outside EasyEyes allows the legacy action"
   assert.deepEqual(await (await fallback(request())).json(), {
     status: "outside",
   });
+});
+
+test("lookup diagnostics identify invalid roster data without exposing request details", async () => {
+  const diagnostics: unknown[] = [];
+  const result = await fixture({ missingRoster: true }, undefined, (entry) =>
+    diagnostics.push(entry),
+  )(request());
+  assert.equal(result.status, 503);
+  assert.deepEqual(await result.json(), { status: "unavailable" });
+  assert.deepEqual(diagnostics, [
+    { stage: "workspace_roster", reason: "validation_failed", status: 503 },
+  ]);
+});
+
+test("lookup diagnostics retain upstream status without logging upstream content", async () => {
+  const diagnostics: unknown[] = [];
+  const lookup = createAccessHandler(
+    config,
+    async () =>
+      Response.json({ error: "private upstream details" }, { status: 502 }),
+    undefined,
+    (entry) => diagnostics.push(entry),
+  );
+  assert.equal((await lookup(request())).status, 503);
+  assert.deepEqual(diagnostics, [
+    {
+      stage: "scientist_identity",
+      reason: "upstream_status",
+      status: 503,
+      upstreamStatus: 502,
+    },
+  ]);
 });
