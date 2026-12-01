@@ -10,7 +10,7 @@ export interface Chirp3TicketClaims {
   expiresAt: number;
 }
 
-export const chirp3StreamUrl = (value: string): string => {
+const streamUrl = (value: string, pathname: string): string => {
   const url = new URL(value);
   const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
   if (
@@ -19,11 +19,17 @@ export const chirp3StreamUrl = (value: string): string => {
     url.password ||
     url.search ||
     url.hash ||
-    url.pathname !== "/v1/stream"
+    url.pathname !== pathname
   )
-    throw new Error("Invalid Chirp 3 stream URL.");
+    throw new Error("Invalid speech relay URL.");
   return url.toString();
 };
+
+export const chirp3StreamUrl = (value: string): string =>
+  streamUrl(value, "/v1/stream");
+
+export const geminiLiveStreamUrl = (value: string): string =>
+  streamUrl(value, "/v1/gemini/stream");
 
 const signature = (payload: string, secret: string): Buffer => {
   if (secret.length < 32)

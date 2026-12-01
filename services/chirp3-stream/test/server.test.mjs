@@ -10,6 +10,8 @@ import {
 } from "../../../netlify/functions/shared/chirp3Ticket.ts";
 import { createChirp3Server } from "../server.mjs";
 import { buildRecognitionRequest } from "../config.mjs";
+import { buildGeminiSetup, createGeminiStreamFactory } from "../geminiLive.mjs";
+import { EventEmitter } from "node:events";
 
 const secret = "test-secret-with-at-least-32-characters";
 const audience = "ws://localhost:8080/v1/stream";
@@ -60,7 +62,7 @@ class SlowGoogle extends FakeGoogle {
 
 async function harness(
   t,
-  { makeStream = () => new FakeGoogle(), ...options } = {},
+  { makeStream = () => new FakeGoogle(), path = "/v1/stream", ...options } = {},
 ) {
   const streams = [];
   const service = createChirp3Server({
@@ -81,7 +83,7 @@ async function harness(
     await service.close();
   });
   const ws = new WebSocket(
-    `ws://127.0.0.1:${service.server.address().port}/v1/stream`,
+    `ws://127.0.0.1:${service.server.address().port}${path}`,
     { origin },
   );
   await once(ws, "open");
@@ -124,6 +126,183 @@ async function harness(
     finish,
   };
 }
+
+const geminiPath = "/v1/gemini/stream";
+const geminiUrl = `ws://localhost:8080${geminiPath}`;
+const geminiSecret = "separate-gemini-secret-with-32-characters";
+
+class FakeGemini extends EventEmitter {
+  readyState = 1;
+  sent = [];
+  send(data, done) {
+    this.sent.push(JSON.parse(data));
+    done();
+  }
+  receive(message) {
+    this.emit("message", Buffer.from(JSON.stringify(message)));
+  }
+  terminate() {
+    this.readyState = 3;
+    this.emit("close");
+  }
+}
+
+async function geminiHarness(t, options = {}) {
+  const sockets = [];
+  const h = await harness(t, {
+    path: geminiPath,
+    finalizationMs: 400,
+    gemini: {
+      location: "us",
+      publicUrl: geminiUrl,
+      ticketSecret: geminiSecret,
+      createStream: createGeminiStreamFactory(
+        async () => {
+          const ws = new FakeGemini();
+          sockets.push(ws);
+          return ws;
+        },
+        { signalledDrainMs: 10, quietDrainMs: 40, ...options },
+      ),
+    },
+  });
+  const start = () =>
+    h.start({
+      token: issueChirp3Ticket(
+        { ...claims, audience: geminiUrl },
+        geminiSecret,
+      ),
+    });
+  const setup = async () => {
+    start();
+    await h.wait(({ type }) => type === "ready");
+    h.sendAudio();
+    await h.until(() => sockets[0]?.sent.length === 1);
+    sockets[0].receive({ setupComplete: {} });
+    return sockets[0];
+  };
+  return { ...h, startGemini: start, setup, upstream: sockets };
+}
+
+test("Gemini uses the trial locale and optional vocabulary without enabling session resumption", () => {
+  const setup = buildGeminiSetup("test-project", "us", configuration);
+  assert.equal(
+    setup.model,
+    "projects/test-project/locations/us/publishers/google/models/gemini-3.5-transcribe-live",
+  );
+  assert.deepEqual(setup.inputAudioTranscription, {
+    mode: "VERBATIM",
+    languageCodes: ["en-US"],
+    customVocabulary: ["cat", "dog", "fish"],
+  });
+  assert.equal("sessionResumption" in setup, false);
+  assert.equal(
+    "customVocabulary" in
+      buildGeminiSetup("test-project", "us", {
+        ...configuration,
+        useKeyterms: false,
+      }).inputAudioTranscription,
+    false,
+  );
+});
+
+test("Gemini waits for setup, flushes all PCM in order, and drains late committed segments", async (t) => {
+  const h = await geminiHarness(t);
+  h.startGemini();
+  const ready = await h.wait(({ type }) => type === "ready");
+  assert.equal(ready.provider, "gemini-live");
+  assert.equal(h.upstream.length, 0);
+  h.sendAudio(Buffer.from([1, 0, 2, 0]));
+  h.sendAudio(Buffer.from([3, 0]));
+  h.finish();
+  await h.until(() => h.upstream[0]?.sent.length === 1);
+  const upstream = h.upstream[0];
+  assert.ok(upstream.sent[0].setup);
+  upstream.receive({ setupComplete: {} });
+  await h.until(() => upstream.sent.length === 4);
+  assert.deepEqual(
+    upstream.sent
+      .slice(1)
+      .map(({ realtimeInput }) =>
+        realtimeInput.audio
+          ? [...Buffer.from(realtimeInput.audio.data, "base64")]
+          : realtimeInput,
+      ),
+    [[1, 0, 2, 0], [3, 0], { audioStreamEnd: true }],
+  );
+  upstream.receive({
+    serverContent: { inputTranscription: { text: "cat dog" } },
+  });
+  await h.wait(({ type }) => type === "segment");
+  assert.equal(
+    h.messages.some(({ type }) => type === "complete"),
+    false,
+  );
+  upstream.receive({
+    serverContent: { interimInputTranscription: { text: "fish" } },
+  });
+  await h.wait(({ type }) => type === "partial");
+  upstream.receive({
+    serverContent: { inputTranscription: { text: "fish", finished: true } },
+  });
+  await h.wait(({ type }) => type === "complete");
+  assert.deepEqual(
+    h.messages.filter(({ type }) => type === "segment").map(({ text }) => text),
+    ["cat dog", "fish"],
+  );
+  assert.equal(h.streams.length, 0);
+});
+
+test("Gemini rejects Chirp tickets before opening an upstream stream", async (t) => {
+  const h = await geminiHarness(t);
+  h.start();
+  assert.equal(
+    (await h.wait(({ type }) => type === "error")).code,
+    "authenticationFailure",
+  );
+  assert.equal(h.upstream.length, 0);
+});
+
+test("an unresolved Gemini interim is a technical failure, not a scored response", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup();
+  upstream.receive({
+    serverContent: { interimInputTranscription: { text: "ca" } },
+  });
+  await h.wait(({ type }) => type === "partial");
+  h.finish();
+  await h.until(() =>
+    upstream.sent.some(({ realtimeInput }) => realtimeInput?.audioStreamEnd),
+  );
+  upstream.receive({
+    serverContent: { inputTranscription: { finished: true } },
+  });
+  assert.equal(
+    (await h.wait(({ type }) => type === "error")).code,
+    "providerUnavailable",
+  );
+  assert.equal(
+    h.messages.some(({ type }) => type === "complete"),
+    false,
+  );
+});
+
+test("an explicitly acknowledged empty Gemini response can complete", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup();
+  h.finish();
+  await h.until(() =>
+    upstream.sent.some(({ realtimeInput }) => realtimeInput?.audioStreamEnd),
+  );
+  upstream.receive({
+    serverContent: { inputTranscription: { finished: true, text: "" } },
+  });
+  await h.wait(({ type }) => type === "complete");
+  assert.equal(
+    h.messages.some(({ type }) => type === "segment"),
+    false,
+  );
+});
 
 test("tickets bind origin and relay audience, expire, and reject tampering", () => {
   const token = issueChirp3Ticket(claims, secret, 100000);
