@@ -1,0 +1,212 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createAccessHandler } from "../functions/shared/prolificAccess";
+
+const config = {
+  workspaceId: "workspace",
+  ownerToken: "owner-secret",
+  ownerEmail: "owner@example.com",
+  rosterVerified: true,
+};
+
+function fixture(
+  {
+    member = false,
+    missingRoster = false,
+    workspace = "workspace",
+    identityStatus = 200,
+  } = {},
+  deliver?: Parameters<typeof createAccessHandler>[2],
+) {
+  const upstream = async (input: string, init: RequestInit) => {
+    const route = new URL(input).pathname;
+    const auth = new Headers(init.headers).get("authorization");
+    if (route === "/api/v1/users/me/") {
+      assert.equal(auth, "Token scientist");
+      return Response.json(
+        { id: "researcher", email: "Scientist@example.com" },
+        { status: identityStatus },
+      );
+    }
+    if (route === "/api/v1/projects/project%20a/") {
+      assert.ok(
+        auth === "Token owner-secret" ||
+          (workspace !== "workspace" && auth === "Token scientist"),
+      );
+      return Response.json({ id: "project a", workspace, owner: "owner" });
+    }
+    assert.equal(auth, "Token owner-secret");
+    assert.equal(route, "/api/v1/workspaces/workspace/");
+    return Response.json({
+      id: "workspace",
+      owner: "owner",
+      users: missingRoster
+        ? undefined
+        : [
+            { id: "owner", email: "owner@example.com" },
+            ...(member
+              ? [{ id: "researcher", email: "scientist@example.com" }]
+              : []),
+          ],
+    });
+  };
+  return createAccessHandler(config, upstream, deliver);
+}
+
+const request = (body: object = { projectId: "project a" }) =>
+  new Request("https://compiler.example/.netlify/functions/prolific-access", {
+    method: "POST",
+    headers: {
+      authorization: "Token scientist",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+test("A1–A4: returns only the access information needed by the Compiler", async () => {
+  assert.deepEqual(await (await fixture({ member: true })(request())).json(), {
+    status: "member",
+  });
+  const nonmember = await fixture()(request());
+  assert.equal(nonmember.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await nonmember.json(), {
+    status: "nonmember",
+    projectId: "project a",
+    requesterEmail: "Scientist@example.com",
+    ownerEmail: "owner@example.com",
+  });
+  assert.deepEqual(
+    await (await fixture({ workspace: "other" })(request())).json(),
+    { status: "outside" },
+  );
+  assert.equal((await fixture({ missingRoster: true })(request())).status, 503);
+  assert.equal((await fixture({ identityStatus: 401 })(request())).status, 401);
+  assert.equal((await fixture({ identityStatus: 429 })(request())).status, 429);
+});
+
+test("A9: rejects client-supplied contact fields and unsafe path segments", async () => {
+  assert.equal(
+    (
+      await fixture()(
+        request({ projectId: "project a", ownerEmail: "forged@example.com" }),
+      )
+    ).status,
+    400,
+  );
+  assert.equal((await fixture()(request({ projectId: ".." }))).status, 400);
+});
+
+test("A6–A9: submission revalidates access and passes only verified contacts to delivery", async () => {
+  const delivered: unknown[] = [];
+  const deliver = async (details: unknown, note: string) => {
+    delivered.push({ details, note });
+  };
+  const send = fixture({}, deliver);
+  assert.deepEqual(await (await send(request())).json(), {
+    status: "accepted",
+  });
+  assert.deepEqual(
+    await (
+      await send(request({ projectId: "project a", note: " Please add me. " }))
+    ).json(),
+    { status: "accepted" },
+  );
+  assert.deepEqual(
+    delivered,
+    ["", "Please add me."].map((note) => ({
+      details: {
+        projectId: "project a",
+        requesterEmail: "Scientist@example.com",
+        ownerEmail: "owner@example.com",
+      },
+      note,
+    })),
+  );
+  assert.deepEqual(
+    await (await fixture({ member: true }, deliver)(request())).json(),
+    { status: "member" },
+  );
+  assert.equal(
+    (await fixture({ workspace: "other" }, deliver)(request())).status,
+    409,
+  );
+  assert.equal(
+    (await fixture({ identityStatus: 401 }, deliver)(request())).status,
+    401,
+  );
+  assert.equal(
+    (await send(request({ projectId: "project a", note: "a".repeat(1001) })))
+      .status,
+    400,
+  );
+  assert.equal(
+    (
+      await send(
+        request({
+          projectId: "project a",
+          requesterEmail: "forged@example.com",
+        }),
+      )
+    ).status,
+    400,
+  );
+  assert.equal(delivered.length, 2);
+});
+
+test("A3: returns unavailable for timeouts and an unverified roster", async () => {
+  const timedOut = createAccessHandler(config, async (_url, options) => {
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.redirect, "error");
+    throw new DOMException("timed out", "TimeoutError");
+  });
+  assert.equal((await timedOut(request())).status, 503);
+
+  const unverified = createAccessHandler(
+    { ...config, rosterVerified: false },
+    async (url) => {
+      const route = new URL(url).pathname;
+      if (route === "/api/v1/users/me/") {
+        return Response.json({
+          id: "researcher",
+          email: "scientist@example.com",
+        });
+      }
+      if (route.startsWith("/api/v1/projects/")) {
+        return Response.json({
+          id: "project a",
+          workspace: "workspace",
+          owner: "owner",
+        });
+      }
+      return Response.json({
+        id: "workspace",
+        owner: "owner",
+        users: [{ id: "owner", email: config.ownerEmail }],
+      });
+    },
+  );
+  assert.deepEqual(await (await unverified(request())).json(), {
+    status: "unavailable",
+  });
+});
+
+test("A4: a scientist-visible project outside EasyEyes allows the legacy action", async () => {
+  const fallback = createAccessHandler(config, async (url, options) => {
+    const path = new URL(url).pathname;
+    const auth = new Headers(options.headers).get("authorization");
+    if (path === "/api/v1/users/me/") {
+      return Response.json({
+        id: "researcher",
+        email: "scientist@example.com",
+      });
+    }
+    assert.equal(path, "/api/v1/projects/project%20a/");
+    if (auth === "Token owner-secret")
+      return new Response(null, { status: 404 });
+    assert.equal(auth, "Token scientist");
+    return Response.json({ id: "project a", workspace: "another-workspace" });
+  });
+  assert.deepEqual(await (await fallback(request())).json(), {
+    status: "outside",
+  });
+});
