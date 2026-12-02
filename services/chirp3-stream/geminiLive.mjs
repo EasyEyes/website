@@ -48,16 +48,24 @@ class GeminiLiveStream extends Writable {
   #flushSent = false;
   #flushWritten = false;
   #pendingInterim = false;
-  #sawCommittedText = false;
-  #sawCompletion = false;
+  #committedRevision = 0;
+  #acceptedRevision = 0;
+  #audioEndAt;
+  #generationDrainUntil;
+  #emptyDrainUntil;
 
   constructor(
     openSocket,
-    { setupMs = 4500, signalledDrainMs = 800, quietDrainMs = 3000 },
+    {
+      setupMs = 4500,
+      signalledDrainMs = 800,
+      quietDrainMs = 3000,
+      now = () => performance.now(),
+    },
   ) {
     super({ objectMode: true, autoDestroy: false });
     this.#openSocket = openSocket;
-    this.#options = { setupMs, signalledDrainMs, quietDrainMs };
+    this.#options = { setupMs, signalledDrainMs, quietDrainMs, now };
   }
 
   _write(message, _encoding, callback) {
@@ -139,7 +147,6 @@ class GeminiLiveStream extends Writable {
       const content = message.serverContent;
       if (!content || this.#setupCallback) return;
       if (
-        content.interrupted ||
         /PROHIBITED|SAFETY|REJECTED|BLOCKLIST/.test(
           content.turnCompleteReason ?? "",
         )
@@ -151,73 +158,102 @@ class GeminiLiveStream extends Writable {
       const interimValue = content.interimInputTranscription?.text;
       const interim =
         typeof interimValue === "string" ? interimValue.trim() : "";
-      if (interim) {
-        this.#pendingInterim = true;
-        this.#sawCompletion = false;
-        this.#emitTranscript(interim, false);
-      }
       const committed = content.inputTranscription;
       const text =
         typeof committed?.text === "string" ? committed.text.trim() : "";
+      const activeInterim = interim !== text ? interim : "";
       if (text) {
-        this.#pendingInterim = false;
-        this.#sawCommittedText = true;
-        this.#emitTranscript(text, true);
+        this.#pendingInterim = !!activeInterim;
+        this.#committedRevision++;
+        this.#emptyDrainUntil = undefined;
+        this.#emitTranscript(text, true, activeInterim);
+      } else if (activeInterim) {
+        this.#pendingInterim = true;
+        this.#emitTranscript(activeInterim, false);
       }
+      if (!this.#flushSent) return;
+      const now = this.#options.now();
       if (
-        this.#flushSent &&
-        (committed?.finished === true ||
-          content.generationComplete === true ||
-          content.turnComplete === true ||
-          content.interactionStatus === "IDLE")
+        (content.generationComplete === true &&
+          this.#generationDrainUntil === undefined) ||
+        (text && this.#generationDrainUntil !== undefined)
       )
-        this.#sawCompletion = true;
+        this.#generationDrainUntil = now + this.#options.signalledDrainMs;
       if (
-        text ||
-        interim ||
-        committed?.finished === true ||
-        this.#sawCompletion
+        !this.#committedRevision &&
+        this.#emptyDrainUntil === undefined &&
+        committed?.finished === true &&
+        typeof committed.text === "string" &&
+        !text
       )
-        this.#scheduleCompletion();
+        this.#emptyDrainUntil = now + this.#options.signalledDrainMs;
+      this.#scheduleCompletion();
     } catch {
       this.#fail();
     }
   }
 
-  #emitTranscript(transcript, isFinal) {
+  #emitTranscript(transcript, isFinal, interimText) {
     this.emit("data", {
       results: [{ alternatives: [{ transcript }], isFinal }],
+      ...(interimText && { interimText }),
     });
+  }
+
+  // The client uses the RSVP scorer. A decision only applies to the exact
+  // revision it saw, and never bypasses flushing audio or an active interim.
+  acceptSettledRevision(revision) {
+    if (revision !== this.#committedRevision || revision <= 0) return;
+    this.#acceptedRevision = revision;
+    this.#scheduleCompletion();
   }
 
   _final(callback) {
     this.#flushSent = true;
+    this.#audioEndAt = this.#options.now();
     this.#send({ realtimeInput: { audioStreamEnd: true } }, (error) => {
       if (error) return callback(error);
       this.#flushWritten = true;
-      this.#scheduleCompletion();
       callback();
+      this.emit("audioFlushed");
+      this.#scheduleCompletion();
     });
   }
 
   #scheduleCompletion() {
+    if (!this.#flushWritten || this.destroyed) return;
     clearTimeout(this.#drainTimer);
+    this.#drainTimer = undefined;
     if (
-      !this.#flushWritten ||
       this.#pendingInterim ||
-      (!this.#sawCommittedText && !this.#sawCompletion)
+      (!this.#committedRevision && this.#emptyDrainUntil === undefined)
     )
       return;
-    // With no explicit end signal, keep draining only when Gemini already
-    // committed text. An unexplained empty stream must time out, not score zero.
-    const wait = this.#sawCompletion
-      ? this.#options.signalledDrainMs
-      : this.#options.quietDrainMs;
-    this.#drainTimer = setTimeout(() => {
-      this.emit("status", { code: 0 });
-      this.emit("end");
-      this.destroy();
-    }, wait);
+    if (
+      this.#acceptedRevision &&
+      this.#acceptedRevision === this.#committedRevision
+    ) {
+      this.#complete();
+      return;
+    }
+    const deadline =
+      this.#emptyDrainUntil !== undefined
+        ? Math.max(this.#emptyDrainUntil, this.#generationDrainUntil ?? 0)
+        : this.#generationDrainUntil ??
+          this.#audioEndAt + this.#options.quietDrainMs;
+    const remaining = deadline - this.#options.now();
+    if (remaining <= 0) this.#complete();
+    else
+      this.#drainTimer = setTimeout(
+        () => this.#scheduleCompletion(),
+        Math.ceil(remaining),
+      );
+  }
+
+  #complete() {
+    this.emit("status", { code: 0 });
+    this.emit("end");
+    this.destroy();
   }
 
   #fail(code) {
