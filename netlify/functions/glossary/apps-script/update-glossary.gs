@@ -17,12 +17,71 @@
 
 var NETLIFY_FUNCTION_URL = "https://easyeyes.app/.netlify/functions/glossary";
 
+var EXECUTION_TIMEOUT_PATTERN = /Exceeded maximum execution time/i;
+
+var GLOSSARY_MENU_LABELS = {
+  update: "Update EasyEyes to use current Glossary",
+  audit: "Run Glossary audit",
+  report: "View Glossary audit report",
+};
+
+function executionTimeoutScript_(action) {
+  return `
+    function withExecutionTimeoutHandler(success, failure, showTimeout) {
+      return google.script.run
+        .withSuccessHandler(success)
+        .withFailureHandler(error => {
+          if (${EXECUTION_TIMEOUT_PATTERN}.test(error && error.message || '') && showTimeout) {
+            showTimeout();
+            return;
+          }
+          failure(error);
+        });
+    }
+
+    function openGlossaryTimeoutDialog(onFailure) {
+      google.script.run
+        .withFailureHandler(onFailure)
+        .showGlossaryTimeoutDialog(${JSON.stringify(action)});
+    }
+  `;
+}
+
+function showGlossaryTimeoutDialog(action) {
+  if (!Object.hasOwn(GLOSSARY_MENU_LABELS, action))
+    throw new Error("Unknown Glossary menu action.");
+  var message =
+    "Google Sheets limits Apps Script runs to six minutes in most accounts. " +
+    "The " + GLOSSARY_MENU_LABELS[action] + " action reached the execution time limit. " +
+    "Partial changes might have been saved before time ran out. Try running the action again.";
+  var html = `<!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <style>
+        body { margin: 16px; color: #202124; font: 14px/1.5 Arial, sans-serif; }
+        button { font: inherit; padding: 6px 16px; }
+      </style>
+    </head>
+    <body>
+      <p>${message}</p>
+      <button type="button" onclick="google.script.host.close()">Close</button>
+    </body>
+    </html>`;
+  // The Sheets host opens the replacement. The old iframe must stay alive
+  // long enough to send the request.
+  SpreadsheetApp.getUi().showModalDialog(
+    HtmlService.createHtmlOutput(html).setWidth(460).setHeight(180),
+    "Execution time limit reached",
+  );
+}
+
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu("EasyEyes")
-    .addItem("Update EasyEyes to use current Glossary", "pushGlossary")
-    .addItem("Run Glossary audit", "runGlossaryAudit")
-    .addItem("View Glossary audit report", "showGlossaryAuditReport")
+    .addItem(GLOSSARY_MENU_LABELS.update, "showGlossaryUpdateDialog")
+    .addItem(GLOSSARY_MENU_LABELS.audit, "showGlossaryAuditRequestDialog")
+    .addItem(GLOSSARY_MENU_LABELS.report, "showGlossaryAuditReport")
     .addToUi();
 }
 
@@ -35,21 +94,87 @@ function notify(message) {
 }
 
 function pushGlossary() {
+  notify(runGlossaryUpdate());
+}
+
+function showGlossaryUpdateDialog() {
+  showGlossaryActionDialog_("update");
+}
+
+function showGlossaryAuditRequestDialog() {
+  showGlossaryActionDialog_("audit");
+}
+
+function runGlossaryMenuAction(action) {
+  if (action === "update") return runGlossaryUpdate(true);
+  if (action === "audit") return requestGlossaryAuditResult_(true);
+  throw new Error("Unknown Glossary menu action.");
+}
+
+function showGlossaryActionDialog_(action) {
+  // Keep an HTML client alive to receive the server execution timeout.
+  var html = `<!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <style>
+        body { font: 14px Arial, sans-serif; }
+        #spinner {
+          display: inline-block;
+          width: 16px;
+          height: 16px;
+          margin-right: 8px;
+          vertical-align: middle;
+          border: 2px solid #dadce0;
+          border-top-color: #1a73e8;
+          border-radius: 50%;
+          animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { #spinner { animation: none; } }
+      </style>
+    </head>
+    <body>
+      <p><span id="spinner" aria-hidden="true"></span><span id="status" role="status">Loading...</span></p>
+      <script>
+        ${executionTimeoutScript_(action)}
+
+        function showAlert(message) {
+          const runner = google.script.run;
+          google.script.host.close();
+          runner.notify(message);
+        }
+
+        withExecutionTimeoutHandler(
+          showAlert,
+          error => showAlert(error && error.message || 'The action was interrupted.'),
+          () => openGlossaryTimeoutDialog(error => {
+            showAlert('Could not open the timeout dialog: ' + (error.message || String(error)));
+          }),
+        ).runGlossaryMenuAction(${JSON.stringify(action)});
+      </script>
+    </body>
+    </html>`;
+  SpreadsheetApp.getUi().showModalDialog(
+    HtmlService.createHtmlOutput(html).setWidth(460).setHeight(100),
+    GLOSSARY_MENU_LABELS[action],
+  );
+}
+
+function runGlossaryUpdate(rethrowTimeout) {
   var secret =
     PropertiesService.getScriptProperties().getProperty("GLOSSARY_SECRET");
   if (!secret) {
-    notify(
+    return (
       "GLOSSARY_SECRET is not set in Script Properties. " +
-        "Add it under File > Project settings > Script properties.",
+      "Add it under File > Project settings > Script properties."
     );
-    return;
   }
 
   var sheet =
     SpreadsheetApp.getActiveSpreadsheet().getSheetByName("InputParameters");
   if (!sheet) {
-    notify('Sheet "InputParameters" not found.');
-    return;
+    return 'Sheet "InputParameters" not found.';
   }
 
   var rows = sheet.getDataRange().getDisplayValues();
@@ -73,14 +198,13 @@ function pushGlossary() {
   console.log("[glossary] response body: " + responseText);
 
   if (code !== 200) {
-    notify("Glossary push failed (" + code + "): " + responseText);
-    return;
+    return "Glossary push failed (" + code + "): " + responseText;
   }
 
   var version = JSON.parse(responseText).version;
   try {
     var audit = requestGlossaryAudit();
-    notify(
+    return (
       "Glossary pushed successfully. Version: " +
         version +
         "\n\n" +
@@ -89,14 +213,15 @@ function pushGlossary() {
           : "Glossary audit requested.") +
         " Run ID: " +
         audit.id +
-        "\nUse View Glossary audit report to review the result.",
+        "\nUse View Glossary audit report to review the result."
     );
   } catch (error) {
-    notify(
+    if (rethrowTimeout && EXECUTION_TIMEOUT_PATTERN.test(error.message)) throw error;
+    return (
       "Glossary pushed successfully. Version: " +
         version +
         "\n\nThe audit could not be started: " +
-        error.message,
+        error.message
     );
   }
 }
@@ -167,18 +292,23 @@ function requestGlossaryAudit() {
 }
 
 function runGlossaryAudit() {
+  notify(requestGlossaryAuditResult_());
+}
+
+function requestGlossaryAuditResult_(rethrowTimeout) {
   try {
     var audit = requestGlossaryAudit();
-    notify(
+    return (
       (audit.alreadyRunning
         ? "A glossary audit is already running."
         : "Glossary audit requested.") +
-        " Run ID: " +
-        audit.id +
-        "\nUse View Glossary audit report to review the result.",
+      " Run ID: " +
+      audit.id +
+      "\nUse View Glossary audit report to review the result."
     );
   } catch (error) {
-    notify("The audit could not be started: " + error.message);
+    if (rethrowTimeout && EXECUTION_TIMEOUT_PATTERN.test(error.message)) throw error;
+    return "The audit could not be started: " + error.message;
   }
 }
 
@@ -249,6 +379,7 @@ function buildGlossaryAuditReportHtml() {
   <div id="groups"></div>
 </main>
 <script>
+${executionTimeoutScript_("report")}
 (function () {
   var select = document.getElementById("run-select");
   var search = document.getElementById("key-search");
@@ -321,20 +452,28 @@ function buildGlossaryAuditReportHtml() {
     var id = select.value;
     if (!id) return;
     findings = null; render(); refresh.disabled = true; setStatus("Loading selected report…");
-    google.script.run.withSuccessHandler(function (result) {
+    withExecutionTimeoutHandler(function (result) {
       if (number !== requestNumber) return;
       refresh.disabled = false;
       findings = result.findings; render();
       if (findings) setStatus("Glossary " + findings.version + " · Report generated " + date(result.run.generatedAt));
       else if (result.run.status === "failed") setStatus(result.run.error || "This audit failed.", true);
       else { setStatus("This audit is " + result.run.status + ". The report will appear when it finishes."); timer = setTimeout(loadSelected, 15000); }
-    }).withFailureHandler(function (error) { if (number === requestNumber) fail(error); }).getGlossaryAuditRun(id);
+    }, function (error) {
+      if (number === requestNumber) fail(error);
+    }, function () {
+      if (number === requestNumber) openGlossaryTimeoutDialog(function (error) {
+        if (number === requestNumber) fail(error);
+      });
+    }).getGlossaryAuditRun(id);
   }
   function loadRuns() {
-    clearTimeout(timer); ++requestNumber;
+    clearTimeout(timer);
+    var number = ++requestNumber;
     var selected = select.value;
     refresh.disabled = true;
-    google.script.run.withSuccessHandler(function (result) {
+    withExecutionTimeoutHandler(function (result) {
+      if (number !== requestNumber) return;
       select.replaceChildren();
       var runs = result.runs || [];
       runs.forEach(function (run) { var option = document.createElement("option"); option.value = run.id; option.textContent = date(run.requestedAt) + " · " + run.status; select.appendChild(option); });
@@ -342,8 +481,18 @@ function buildGlossaryAuditReportHtml() {
       if (!runs.length) { findings = null; render(); setStatus("No saved audits yet. Use the glossary update menu to publish and request an audit."); return; }
       if (runs.some(function (run) { return run.id === selected; })) select.value = selected;
       loadSelected();
-    }).withFailureHandler(fail).listGlossaryAuditRuns();
+    }, function (error) {
+      if (number === requestNumber) fail(error);
+    }, function () {
+      if (number === requestNumber) openGlossaryTimeoutDialog(function (error) {
+        if (number === requestNumber) fail(error);
+      });
+    }).listGlossaryAuditRuns();
   }
+  window.addEventListener("pagehide", function () {
+    clearTimeout(timer);
+    ++requestNumber;
+  });
   select.addEventListener("change", loadSelected);
   search.addEventListener("input", render);
   refresh.addEventListener("click", loadRuns);

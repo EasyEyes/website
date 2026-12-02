@@ -6,7 +6,7 @@ const ELEVENLABS_API_KEY = "server-only-elevenlabs-key";
 const DEEPGRAM_API_KEY = "server-only-deepgram-key";
 
 const event = (
-  provider: "elevenlabs" | "deepgram" | "chirp3" = "elevenlabs",
+  provider: "elevenlabs" | "deepgram" | "chirp3" | "gemini-live" = "elevenlabs",
   httpMethod = "POST",
   headers: Record<string, string | undefined> = {},
   bodyOverrides: Partial<{
@@ -42,6 +42,47 @@ const successfulElevenLabsFetch = jest.fn(
 const contextAccepted = jest.fn(async () => true);
 
 describe("speech-token Netlify function", () => {
+  it("issues a Gemini ticket scoped to its relay path and signing secret", async () => {
+    const secret = "test-gemini-secret-with-at-least-32-characters";
+    const relay = "wss://relay.run.app/v1/gemini/stream";
+    const fetchImpl = jest.fn();
+    const handler = createSpeechTokenHandler({
+      fetchImpl: fetchImpl as typeof fetch,
+      now: () => 100000,
+      verifyExperimentContext: contextAccepted,
+      geminiLiveRelayUrl: () => relay,
+      geminiLiveTicketSecret: () => secret,
+    });
+    const response = await handler(event("gemini-live"));
+    expect(response.statusCode).toBe(200);
+    const { token, websocketUrl, expiresInSeconds } = JSON.parse(response.body);
+    expect(websocketUrl).toBe(relay);
+    expect(expiresInSeconds).toBe(60);
+    expect(
+      verifyChirp3Ticket(token, secret, relay, ORIGIN, 100000).audience,
+    ).toBe(relay);
+    expect(() =>
+      verifyChirp3Ticket(
+        token,
+        secret,
+        "wss://relay.run.app/v1/stream",
+        ORIGIN,
+        100000,
+      ),
+    ).toThrow();
+    expect(response.body).not.toContain(secret);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps Gemini disabled when its relay settings are absent or point to Chirp", async () => {
+    const handler = createSpeechTokenHandler({
+      verifyExperimentContext: contextAccepted,
+      geminiLiveRelayUrl: () => "wss://relay.run.app/v1/stream",
+      geminiLiveTicketSecret: () => undefined,
+    });
+    expect((await handler(event("gemini-live"))).statusCode).toBe(503);
+  });
+
   it("issues a scoped Chirp 3 relay ticket without exposing Pavlovia or Google credentials", async () => {
     const secret = "test-secret-with-at-least-32-characters";
     const relay = "wss://relay.run.app/v1/stream";

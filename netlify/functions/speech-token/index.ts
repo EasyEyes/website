@@ -1,7 +1,11 @@
 import { createHash } from "crypto";
 import { corsHeaders, isAllowedOrigin } from "../shared/cors";
 import { nativeHandler } from "../shared/nativeHandler";
-import { chirp3StreamUrl, issueChirp3Ticket } from "../shared/chirp3Ticket";
+import {
+  chirp3StreamUrl,
+  geminiLiveStreamUrl,
+  issueChirp3Ticket,
+} from "../shared/chirp3Ticket";
 
 type NetlifyEvent = {
   httpMethod: string;
@@ -16,7 +20,7 @@ type NetlifyResponse = {
 };
 
 type FetchLike = typeof fetch;
-type SpeechProvider = "elevenlabs" | "deepgram" | "chirp3";
+type SpeechProvider = "elevenlabs" | "deepgram" | "chirp3" | "gemini-live";
 
 interface SpeechTokenRequest {
   readonly protocolVersion: 1;
@@ -32,6 +36,8 @@ export interface SpeechTokenHandlerDependencies {
   readonly deepgramApiKey?: () => string | undefined;
   readonly chirp3RelayUrl?: () => string | undefined;
   readonly chirp3TicketSecret?: () => string | undefined;
+  readonly geminiLiveRelayUrl?: () => string | undefined;
+  readonly geminiLiveTicketSecret?: () => string | undefined;
   readonly verifyExperimentContext?: (
     request: SpeechTokenRequest,
   ) => Promise<boolean>;
@@ -139,7 +145,8 @@ const parseRequest = (body: string | null): SpeechTokenRequest | undefined => {
     if (
       parsed.provider !== "elevenlabs" &&
       parsed.provider !== "deepgram" &&
-      parsed.provider !== "chirp3"
+      parsed.provider !== "chirp3" &&
+      parsed.provider !== "gemini-live"
     ) {
       return undefined;
     }
@@ -225,6 +232,12 @@ export const createSpeechTokenHandler = (
     dependencies.chirp3RelayUrl ?? (() => process.env.CHIRP3_RELAY_URL);
   const chirp3TicketSecret =
     dependencies.chirp3TicketSecret ?? (() => process.env.CHIRP3_TICKET_SECRET);
+  const geminiLiveRelayUrl =
+    dependencies.geminiLiveRelayUrl ??
+    (() => process.env.GEMINI_LIVE_RELAY_URL);
+  const geminiLiveTicketSecret =
+    dependencies.geminiLiveTicketSecret ??
+    (() => process.env.GEMINI_LIVE_TICKET_SECRET);
   const upstreamTimeoutMs = validatePositive(
     dependencies.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
     "upstreamTimeoutMs",
@@ -311,9 +324,12 @@ export const createSpeechTokenHandler = (
     if (!(await verifyExperimentContext(request))) {
       return jsonResponse(401, { error: "Invalid experiment session" }, origin);
     }
-    if (request.provider === "chirp3") {
+    if (request.provider === "chirp3" || request.provider === "gemini-live") {
       try {
-        const websocketUrl = chirp3StreamUrl(chirp3RelayUrl() ?? "");
+        const isGemini = request.provider === "gemini-live";
+        const websocketUrl = isGemini
+          ? geminiLiveStreamUrl(geminiLiveRelayUrl() ?? "")
+          : chirp3StreamUrl(chirp3RelayUrl() ?? "");
         const token = issueChirp3Ticket(
           {
             audience: websocketUrl,
@@ -324,7 +340,7 @@ export const createSpeechTokenHandler = (
               )
               .digest("hex"),
           },
-          chirp3TicketSecret() ?? "",
+          (isGemini ? geminiLiveTicketSecret() : chirp3TicketSecret()) ?? "",
           requestTime,
         );
         return jsonResponse(

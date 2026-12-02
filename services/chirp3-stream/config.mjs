@@ -1,4 +1,4 @@
-export function buildRecognitionRequest(project, location, message) {
+export function validateSpeechStart(message) {
   if (
     !message ||
     message.type !== "start" ||
@@ -17,6 +17,10 @@ export function buildRecognitionRequest(project, location, message) {
     throw new Error("Invalid speech configuration.");
   if (message.keyterms.join("").length > 10000)
     throw new Error("Too many keyterms.");
+}
+
+export function buildRecognitionRequest(project, location, message) {
+  validateSpeechStart(message);
   return {
     recognizer: `projects/${project}/locations/${location}/recognizers/_`,
     streamingConfig: {
