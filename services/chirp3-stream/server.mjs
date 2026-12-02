@@ -107,6 +107,7 @@ export function createChirp3Server({
     let stream, recognitionRequest, utteranceId;
     let phase = "authenticating";
     let pendingAudioWrites = 0;
+    let supportsSettledCompletion = false;
     let totalAudioBytes = 0,
       audioStartedAt,
       lastAudioAt;
@@ -154,15 +155,35 @@ export function createChirp3Server({
             : "providerUnavailable",
         ),
       );
+      if (supportsSettledCompletion)
+        stream.on("audioFlushed", () => {
+          if (phase === "finalizing")
+            send({ type: "audioFlushed", utteranceId });
+        });
       stream.on("data", (response) => {
         if (phase !== "listening" && phase !== "finalizing") return;
         const interim = [];
         for (const result of response.results ?? []) {
           const text = result.alternatives?.[0]?.transcript;
           if (typeof text !== "string") continue;
-          if (result.isFinal) send({ type: "segment", utteranceId, text });
+          if (result.isFinal)
+            send({
+              type: "segment",
+              utteranceId,
+              text,
+              ...(supportsSettledCompletion &&
+                response.interimText && {
+                  interimText: response.interimText,
+                }),
+            });
           else if (text.trim()) interim.push(text);
         }
+        if (
+          !supportsSettledCompletion &&
+          route.provider === "gemini-live" &&
+          response.interimText
+        )
+          interim.push(response.interimText);
         if (interim.length)
           send({ type: "partial", utteranceId, text: interim.join(" ") });
       });
@@ -264,6 +285,9 @@ export function createChirp3Server({
             if (expiry <= now) usedTickets.delete(id);
           if (usedTickets.has(claims.id)) throw new Error("Reused ticket.");
           recognitionRequest = route.buildRequest(message);
+          supportsSettledCompletion =
+            route.provider === "gemini-live" &&
+            message.settledCompletion === true;
           usedTickets.set(claims.id, claims.expiresAt);
           utteranceId = message.utteranceId;
           clearTimeout(authTimer);
@@ -276,6 +300,9 @@ export function createChirp3Server({
             model: route.model,
             languageCode: message.languageCode,
             sampleRate: 16000,
+            ...(supportsSettledCompletion && {
+              settledCompletion: true,
+            }),
           });
           return;
         }
@@ -293,7 +320,22 @@ export function createChirp3Server({
             () => fail("providerUnavailable"),
             finalizationMs,
           );
+          if (
+            supportsSettledCompletion &&
+            Number.isSafeInteger(message.settledRevision)
+          )
+            stream.acceptSettledRevision(message.settledRevision);
           stream.end();
+          return;
+        }
+        if (
+          supportsSettledCompletion &&
+          phase === "finalizing" &&
+          message.type === "acceptSettled" &&
+          message.utteranceId === utteranceId &&
+          Number.isSafeInteger(message.settledRevision)
+        ) {
+          stream.acceptSettledRevision(message.settledRevision);
           return;
         }
         throw new Error("Unexpected speech control.");
