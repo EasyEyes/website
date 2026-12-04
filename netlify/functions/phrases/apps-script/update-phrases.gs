@@ -1008,7 +1008,27 @@ function buildPhraseAuditHtml(audit) {
   );
 }
 
+// Scoped to this server execution, so another operation cannot finish its spinner.
+var phrasesSpinnerId_ = null;
+
+function finishPhrasesSpinner_() {
+  if (!phrasesSpinnerId_) return;
+  try {
+    CacheService.getUserCache().remove("phrasesSpinner:" + phrasesSpinnerId_);
+  } catch (error) {
+    // Cache expiry still bounds the spinner if cleanup is temporarily unavailable.
+    Logger.log("[phrases] Could not clear spinner status: " + error.message);
+  }
+  phrasesSpinnerId_ = null;
+}
+
 function showSpinner(label, title) {
+  finishPhrasesSpinner_();
+  phrasesSpinnerId_ = Utilities.getUuid();
+  // Expiry also releases abandoned progress views without declaring a timeout.
+  CacheService.getUserCache().put(
+    "phrasesSpinner:" + phrasesSpinnerId_, "running", 360,
+  );
   label = label || "Translating…";
   title = title || "Translating …";
   CacheService.getUserCache().remove("spinnerProgress");
@@ -1053,14 +1073,41 @@ function showSpinner(label, title) {
       </div>
     </div>
     <script>
+      var waiting = true;
+      var failures = 0;
+      var timer;
+      function stop() {
+        waiting = false;
+        clearTimeout(timer);
+      }
+      window.addEventListener("pagehide", stop);
+      function schedule() {
+        if (waiting) timer = setTimeout(poll, 500);
+      }
       function poll() {
+        if (!waiting) return;
         google.script.run
           .withSuccessHandler(function(text) {
+            if (!waiting) return;
+            if (text === null) {
+              stop();
+              google.script.host.close();
+              return;
+            }
+            failures = 0;
             document.getElementById('progress').textContent = text || '';
-            setTimeout(poll, 500);
+            schedule();
           })
-          .withFailureHandler(function() { setTimeout(poll, 500); })
-          .getSpinnerProgress();
+          .withFailureHandler(function() {
+            if (!waiting) return;
+            if (++failures < 3) {
+              schedule();
+              return;
+            }
+            stop();
+            document.getElementById('progress').textContent = 'Progress unavailable. The operation may still be running.';
+          })
+          .getSpinnerProgress(${JSON.stringify(phrasesSpinnerId_)});
       }
       poll();
     </script>
@@ -1075,7 +1122,8 @@ function showSpinner(label, title) {
   }
 }
 
-function getSpinnerProgress() {
+function getSpinnerProgress(spinnerId) {
+  if (!CacheService.getUserCache().get("phrasesSpinner:" + spinnerId)) return null;
   return CacheService.getUserCache().get("spinnerProgress") || "";
 }
 
@@ -1153,9 +1201,18 @@ function showPhrasesActionDialog_(action, input) {
           if (closed) return;
           stopProgress();
           if (result && result.reportOpened) return;
-          const runner = google.script.run;
-          google.script.host.close();
-          if (result) runner.notify(result.message, result.type, result.options);
+          if (!result) {
+            google.script.host.close();
+            return;
+          }
+          // Keep this iframe alive until Sheets opens the result dialog.
+          google.script.run
+            .withSuccessHandler(() => google.script.host.close())
+            .withFailureHandler(() => {
+              document.getElementById('progress').textContent = 'Could not open the result dialog.';
+              document.getElementById('detail').textContent = result.message;
+            })
+            .notify(result.message, result.type, result.options);
         }
         withExecutionTimeoutHandler(
           showResult,
@@ -1251,6 +1308,14 @@ function fullResyncPhrases() {
 }
 
 function pushPhrases(isFullResync, options) {
+  try {
+    return pushPhrasesWork_(isFullResync, options);
+  } finally {
+    finishPhrasesSpinner_();
+  }
+}
+
+function pushPhrasesWork_(isFullResync, options) {
   var report = (options && options.report) || notify;
   var progressKey = options && options.progressKey;
   var secret =
@@ -1636,6 +1701,14 @@ function pushPhrases(isFullResync, options) {
 }
 
 function retranslateSelectedCells(options) {
+  try {
+    return retranslateSelectedCellsWork_(options);
+  } finally {
+    finishPhrasesSpinner_();
+  }
+}
+
+function retranslateSelectedCellsWork_(options) {
   var report = (options && options.report) || notify;
   var progressKey = options && options.progressKey;
   var secret =
@@ -2732,6 +2805,14 @@ function fetchFreshness(rows, secret) {
 }
 
 function colorStaleTranslationTextRed(successMessage, report) {
+  try {
+    return colorStaleTranslationTextRedWork_(successMessage, report);
+  } finally {
+    finishPhrasesSpinner_();
+  }
+}
+
+function colorStaleTranslationTextRedWork_(successMessage, report) {
   report = report || notify;
   try {
     var secret =
@@ -2880,6 +2961,14 @@ function applyCompactTranslationPlan(sheet, plan) {
 }
 
 function tabulateNeededTranslations(report) {
+  try {
+    return tabulateNeededTranslationsWork_(report);
+  } finally {
+    finishPhrasesSpinner_();
+  }
+}
+
+function tabulateNeededTranslationsWork_(report) {
   report = report || notify;
   try {
     var secret =

@@ -281,7 +281,11 @@ describe("International Phrases freshness workflows", () => {
     };
     const context = loadAppsScript({
       CacheService: {
-        getUserCache: () => ({ remove: jest.fn(), get: jest.fn() }),
+        getUserCache: () => ({
+          remove: jest.fn(),
+          get: jest.fn(),
+          put: jest.fn(),
+        }),
       },
       HtmlService: {
         createHtmlOutput: jest.fn((html) => {
@@ -441,7 +445,11 @@ describe("International Phrases freshness workflows", () => {
     };
     const { tabulateNeededTranslations } = loadAppsScript({
       CacheService: {
-        getUserCache: () => ({ remove: jest.fn(), get: jest.fn() }),
+        getUserCache: () => ({
+          remove: jest.fn(),
+          get: jest.fn(),
+          put: jest.fn(),
+        }),
       },
       HtmlService: {
         createHtmlOutput: jest.fn((html) => {
