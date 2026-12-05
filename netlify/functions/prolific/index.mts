@@ -1,7 +1,7 @@
-import nodeFetch, { Response as UpstreamResponse } from "node-fetch";
-import { nativeHandler, type FunctionRequest } from "../shared/nativeHandler";
+import nodeFetch from "node-fetch";
+import { nativeHandler } from "../shared/nativeHandler";
 
-const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_TIMEOUT_MS = 15_000;
 
 export const prolificUpstreamFetch = async (
   url: string,
@@ -11,19 +11,14 @@ export const prolificUpstreamFetch = async (
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
-    const response = await fetchImpl(url, {
-      ...options,
-      signal: controller.signal,
-    });
-    const body = await response.arrayBuffer();
-    return new UpstreamResponse(body, {
-      status: response.status,
-      headers: response.headers,
-    });
+    return await fetchImpl(url, { ...options, signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }
 };
+
+const fetch = (url: string, options: Record<string, any>) =>
+  prolificUpstreamFetch(url, options);
 
 export const responseWrapper = (statusCode, body, upstreamHeaders?) => {
   const retryAfter = upstreamHeaders?.get?.("Retry-After");
@@ -44,19 +39,7 @@ export const responseWrapper = (statusCode, body, upstreamHeaders?) => {
   };
 };
 
-const readLookupBody = async (response: UpstreamResponse) => {
-  try {
-    return await response.json();
-  } catch (error) {
-    if (response.ok) throw error;
-    return { error: `Prolific lookup failed (HTTP ${response.status}).` };
-  }
-};
-
-export const prolificHandler = async (
-  event: FunctionRequest,
-  fetch = prolificUpstreamFetch,
-) => {
+const handler = async (event, context) => {
   let statusCode, data, upstreamHeaders;
 
   if (event.httpMethod === "OPTIONS") {
@@ -125,18 +108,20 @@ export const prolificHandler = async (
   } else if (task.includes("submissions")) {
     // ! study submissions
     try {
-      const response = await fetch(`https://api.prolific.com/api/v1/${task}`, {
-        method: "GET",
-        headers: {
-          ...event.headers,
-          host: "api.prolific.com",
-          "Access-Control-Allow-Origin": "*",
+      const response = await fetch(
+        `https://api.prolific.com/api/v1/${task}?limit=300&offset=0`,
+        {
+          method: "GET",
+          headers: {
+            ...event.headers,
+            host: "api.prolific.com",
+            "Access-Control-Allow-Origin": "*",
+          },
         },
-      });
+      );
 
-      data = await readLookupBody(response);
-      statusCode = response.status;
-      upstreamHeaders = response.headers;
+      data = await response.json();
+      statusCode = 200;
     } catch (error) {
       console.error("ERROR", error);
 
@@ -146,7 +131,7 @@ export const prolificHandler = async (
       statusCode = 500;
     }
 
-    return responseWrapper(statusCode, data, upstreamHeaders);
+    return responseWrapper(statusCode, data);
   } else if (task.includes("export")) {
     // ! download participants demographics
     try {
@@ -171,83 +156,68 @@ export const prolificHandler = async (
     }
 
     return responseWrapper(statusCode, data);
-  } else if (
-    task.includes("filter-sets") ||
-    task.includes("participant-groups")
-  ) {
-    const authToken = event.headers.authorization;
-    if (!authToken) {
-      return responseWrapper(401, { error: "Authorization token missing" });
-    }
-
+  } else if (task.includes("filter-sets")) {
+    // ! filter sets (Prolific screener sets)
     try {
-      const projectId = event.queryStringParameters.project_id;
-      const scopePath = projectId
-        ? `projects/${encodeURIComponent(projectId)}/`
-        : "workspaces/";
-      const options = {
-        method: "GET",
-        headers: {
-          Authorization: authToken,
-          "Content-Type": "application/json",
+      const authToken = event.headers.authorization;
+
+      if (!authToken) {
+        return responseWrapper(401, { error: "Authorization token missing" });
+      }
+
+      // Step 1: Get workspace ID
+      const workspacesResponse = await fetch(
+        "https://api.prolific.com/api/v1/workspaces/",
+        {
+          method: "GET",
+          headers: {
+            Authorization: authToken,
+            "Content-Type": "application/json",
+          },
         },
-      };
-      const scopeResponse = await fetch(
-        `https://api.prolific.com/api/v1/${scopePath}`,
-        options,
       );
-      const scope = await readLookupBody(scopeResponse);
-      if (!scopeResponse.ok) {
+
+      if (!workspacesResponse.ok) {
         return responseWrapper(
-          scopeResponse.status,
-          scope,
-          scopeResponse.headers,
+          workspacesResponse.status,
+          await workspacesResponse.json(),
+          workspacesResponse.headers,
         );
       }
 
-      const workspaceId = projectId
-        ? scope?.workspace
-        : scope?.results?.[0]?.id || scope?.[0]?.id;
+      const workspacesData = await workspacesResponse.json();
+      const workspaceId =
+        workspacesData.results?.[0]?.id || workspacesData[0]?.id;
+
       if (!workspaceId) {
         return responseWrapper(404, {
-          error: projectId
-            ? "No workspace found for the selected project"
-            : "No workspace found for this account",
+          error: "No workspace found for this account",
         });
       }
 
-      const isFilterSet = task.includes("filter-sets");
-      const endpoint = isFilterSet ? "filter-sets" : "participant-groups";
-      const query = new URLSearchParams({
-        [isFilterSet ? "workspace_id" : "filter[workspace_id]"]: workspaceId,
-      });
-      const response = await fetch(
-        `https://api.prolific.com/api/v1/${endpoint}/?${query}`,
-        options,
-      );
-      return responseWrapper(
-        response.status,
-        await readLookupBody(response),
-        response.headers,
-      );
-    } catch (error) {
-      console.error("ERROR", error);
-      return responseWrapper(500, { error: error.message });
-    }
-  } else if (task.includes("projects") && task.includes("studies")) {
-    // The project studies endpoint lists all studies when pagination is omitted.
-    try {
-      const response = await fetch(`https://api.prolific.com/api/v1/${task}`, {
-        method: "GET",
-        headers: {
-          ...event.headers,
-          host: "api.prolific.com",
-          "Access-Control-Allow-Origin": "*",
+      // Step 2: Fetch filter sets for the workspace
+      const filterSetsResponse = await fetch(
+        `https://api.prolific.com/api/v1/filter-sets/?workspace_id=${workspaceId}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: authToken,
+            "Content-Type": "application/json",
+          },
         },
-      });
-      data = await readLookupBody(response);
-      statusCode = response.status;
-      upstreamHeaders = response.headers;
+      );
+
+      if (!filterSetsResponse.ok) {
+        return responseWrapper(
+          filterSetsResponse.status,
+          await filterSetsResponse.json(),
+          filterSetsResponse.headers,
+        );
+      }
+
+      data = await filterSetsResponse.json();
+      statusCode = filterSetsResponse.status;
+      upstreamHeaders = filterSetsResponse.headers;
     } catch (error) {
       console.error("ERROR", error);
 
@@ -258,6 +228,118 @@ export const prolificHandler = async (
     }
 
     return responseWrapper(statusCode, data, upstreamHeaders);
+  } else if (task.includes("participant-groups")) {
+    // ! participant groups
+    try {
+      // Extract authorization token from headers
+      const authToken = event.headers.authorization;
+
+      if (!authToken) {
+        return responseWrapper(401, { error: "Authorization token missing" });
+      }
+
+      // Step 1: Get workspace ID from workspaces API
+      const workspacesResponse = await fetch(
+        "https://api.prolific.com/api/v1/workspaces/",
+        {
+          method: "GET",
+          headers: {
+            Authorization: authToken,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      if (!workspacesResponse.ok) {
+        return responseWrapper(
+          workspacesResponse.status,
+          await workspacesResponse.json(),
+          workspacesResponse.headers,
+        );
+      }
+
+      const workspacesData = await workspacesResponse.json();
+
+      // Get the first workspace ID
+      const workspaceId =
+        workspacesData.results?.[0]?.id || workspacesData[0]?.id;
+
+      if (!workspaceId) {
+        return responseWrapper(404, {
+          error: "No workspace found for this account",
+        });
+      }
+
+      // Step 2: Fetch participant groups for the workspace
+      const participantGroupsResponse = await fetch(
+        `https://api.prolific.com/api/v1/participant-groups/?workspace_id=${workspaceId}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: authToken,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      if (!participantGroupsResponse.ok) {
+        return responseWrapper(
+          participantGroupsResponse.status,
+          await participantGroupsResponse.json(),
+          participantGroupsResponse.headers,
+        );
+      }
+
+      data = await participantGroupsResponse.json();
+      statusCode = participantGroupsResponse.status;
+      upstreamHeaders = participantGroupsResponse.headers;
+    } catch (error) {
+      console.error("ERROR", error);
+
+      data = {
+        error: error.message,
+      };
+      statusCode = 500;
+    }
+
+    return responseWrapper(statusCode, data, upstreamHeaders);
+  } else if (task.includes("projects") && task.includes("studies")) {
+    // ! list project studies (GET with pagination)
+    try {
+      let allStudies = [];
+      let url = `https://api.prolific.com/api/v1/${task}?limit=100&offset=0`;
+
+      while (url) {
+        const response = await fetch(url, {
+          method: "GET",
+          headers: {
+            ...event.headers,
+            host: "api.prolific.com",
+            "Access-Control-Allow-Origin": "*",
+          },
+        });
+
+        const page = await response.json();
+
+        if (page.results) {
+          allStudies = allStudies.concat(page.results);
+        }
+
+        url = page.next || null;
+      }
+
+      data = { results: allStudies };
+      statusCode = 200;
+    } catch (error) {
+      console.error("ERROR", error);
+
+      data = {
+        error: error.message,
+      };
+      statusCode = 500;
+    }
+
+    return responseWrapper(statusCode, data);
   } else if (task.includes("studies")) {
     // ! retrive study
     try {
@@ -287,4 +369,4 @@ export const prolificHandler = async (
   return responseWrapper(404, { error: "Endpoint not found" });
 };
 
-export default nativeHandler(prolificHandler);
+export default nativeHandler(handler);
