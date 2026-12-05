@@ -106,7 +106,7 @@ test("Prolific upstream requests abort after 25 seconds", async () => {
 test("workspace metadata follows the selected project", async () => {
   for (const [endpoint, query] of [
     ["filter-sets", "workspace_id"],
-    ["participant-groups", "filter%5Bworkspace_id%5D"],
+    ["participant-groups", "workspace_id"],
   ]) {
     const upstream = mock.fn(async (url: string) =>
       url.endsWith("/projects/project-123/")
@@ -181,5 +181,49 @@ test("non-JSON lookup errors preserve status and Retry-After", async () => {
     assert.equal(result.statusCode, 429, path);
     assert.equal(result.headers["Retry-After"], "30", path);
     assert.match(JSON.parse(result.body).error, /HTTP 429/, path);
+  }
+});
+
+// The live API rejects filter[workspace_id] with error 140003 (missing scope).
+test("participant groups use the recognized workspace scope with and without a selected project", async () => {
+  const groups = { results: [{ id: "group-123", name: "testGroup" }] };
+  for (const projectId of [undefined, "project-123"]) {
+    const upstream = async (url: string) => {
+      const request = new URL(url);
+      if (request.pathname === "/api/v1/projects/project-123/") {
+        return Response.json({ workspace: "selected-workspace" });
+      }
+      if (request.pathname === "/api/v1/workspaces/") {
+        return Response.json({ results: [{ id: "account-workspace" }] });
+      }
+      assert.equal(request.pathname, "/api/v1/participant-groups/");
+      const expectedWorkspace = projectId
+        ? "selected-workspace"
+        : "account-workspace";
+      return request.searchParams.get("workspace_id") === expectedWorkspace
+        ? Response.json(groups)
+        : Response.json(
+            {
+              error: {
+                status: 400,
+                error_code: 140003,
+                detail: [
+                  "You must provide a project, workspace or organisation id as a query parameter.",
+                ],
+              },
+            },
+            { status: 400 },
+          );
+    };
+    const result = await prolificHandler(
+      {
+        ...projectStudiesRequest,
+        path: "/.netlify/functions/prolific/participant-groups/",
+        queryStringParameters: projectId ? { project_id: projectId } : {},
+      },
+      upstream as any,
+    );
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(JSON.parse(result.body), groups);
   }
 });

@@ -219,7 +219,7 @@ export const prolificHandler = async (
       const isFilterSet = task.includes("filter-sets");
       const endpoint = isFilterSet ? "filter-sets" : "participant-groups";
       const query = new URLSearchParams({
-        [isFilterSet ? "workspace_id" : "filter[workspace_id]"]: workspaceId,
+        workspace_id: workspaceId,
       });
       const response = await fetch(
         `https://api.prolific.com/api/v1/${endpoint}/?${query}`,
