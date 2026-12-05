@@ -10,6 +10,8 @@ import {
 } from "../../../netlify/functions/shared/chirp3Ticket.ts";
 import { createChirp3Server } from "../server.mjs";
 import { buildRecognitionRequest } from "../config.mjs";
+import { buildGeminiSetup, createGeminiStreamFactory } from "../geminiLive.mjs";
+import { EventEmitter } from "node:events";
 
 const secret = "test-secret-with-at-least-32-characters";
 const audience = "ws://localhost:8080/v1/stream";
@@ -60,7 +62,7 @@ class SlowGoogle extends FakeGoogle {
 
 async function harness(
   t,
-  { makeStream = () => new FakeGoogle(), ...options } = {},
+  { makeStream = () => new FakeGoogle(), path = "/v1/stream", ...options } = {},
 ) {
   const streams = [];
   const service = createChirp3Server({
@@ -81,7 +83,7 @@ async function harness(
     await service.close();
   });
   const ws = new WebSocket(
-    `ws://127.0.0.1:${service.server.address().port}/v1/stream`,
+    `ws://127.0.0.1:${service.server.address().port}${path}`,
     { origin },
   );
   await once(ws, "open");
@@ -110,8 +112,14 @@ async function harness(
       }),
     );
   const sendAudio = (data = Buffer.alloc(3200)) => ws.send(data);
-  const finish = () =>
-    ws.send(JSON.stringify({ type: "finish", utteranceId: "trial-1" }));
+  const finish = (settledRevision) =>
+    ws.send(
+      JSON.stringify({
+        type: "finish",
+        utteranceId: "trial-1",
+        settledRevision,
+      }),
+    );
   return {
     ws,
     streams,
@@ -124,6 +132,421 @@ async function harness(
     finish,
   };
 }
+
+const geminiPath = "/v1/gemini/stream";
+const geminiUrl = `ws://localhost:8080${geminiPath}`;
+const geminiSecret = "separate-gemini-secret-with-32-characters";
+
+class FakeGemini extends EventEmitter {
+  readyState = 1;
+  sent = [];
+  holdFlush = false;
+  releaseFlush;
+  send(data, done) {
+    const message = JSON.parse(data);
+    this.sent.push(message);
+    if (this.holdFlush && message.realtimeInput?.audioStreamEnd)
+      this.releaseFlush = done;
+    else done();
+  }
+  receive(message) {
+    this.emit("message", Buffer.from(JSON.stringify(message)));
+  }
+  terminate() {
+    this.readyState = 3;
+    this.emit("close");
+  }
+}
+
+async function geminiHarness(t, options = {}) {
+  const sockets = [];
+  const h = await harness(t, {
+    path: geminiPath,
+    finalizationMs: 400,
+    gemini: {
+      location: "us",
+      publicUrl: geminiUrl,
+      ticketSecret: geminiSecret,
+      createStream: createGeminiStreamFactory(
+        async () => {
+          const ws = new FakeGemini();
+          sockets.push(ws);
+          return ws;
+        },
+        { signalledDrainMs: 10, quietDrainMs: 40, ...options },
+      ),
+    },
+  });
+  const start = (supportsSettledCompletion = true) =>
+    h.start({
+      token: issueChirp3Ticket(
+        { ...claims, audience: geminiUrl },
+        geminiSecret,
+      ),
+      ...(supportsSettledCompletion && { settledCompletion: true }),
+    });
+  const setup = async (supportsSettledCompletion = true) => {
+    start(supportsSettledCompletion);
+    await h.wait(({ type }) => type === "ready");
+    h.sendAudio();
+    await h.until(() => sockets[0]?.sent.length === 1);
+    sockets[0].receive({ setupComplete: {} });
+    return sockets[0];
+  };
+  return { ...h, startGemini: start, setup, upstream: sockets };
+}
+
+test("Gemini uses the trial locale and optional vocabulary without enabling session resumption", () => {
+  const setup = buildGeminiSetup("test-project", "us", configuration);
+  assert.equal(
+    setup.model,
+    "projects/test-project/locations/us/publishers/google/models/gemini-3.5-transcribe-live",
+  );
+  assert.deepEqual(setup.inputAudioTranscription, {
+    mode: "VERBATIM",
+    languageCodes: ["en-US"],
+    customVocabulary: ["cat", "dog", "fish"],
+  });
+  assert.equal("sessionResumption" in setup, false);
+  assert.equal(
+    "customVocabulary" in
+      buildGeminiSetup("test-project", "us", {
+        ...configuration,
+        useKeyterms: false,
+      }).inputAudioTranscription,
+    false,
+  );
+});
+
+test("Gemini waits for setup, flushes all PCM in order, and drains late committed segments", async (t) => {
+  const h = await geminiHarness(t);
+  h.startGemini();
+  const ready = await h.wait(({ type }) => type === "ready");
+  assert.equal(ready.provider, "gemini-live");
+  assert.equal(h.upstream.length, 0);
+  h.sendAudio(Buffer.from([1, 0, 2, 0]));
+  h.sendAudio(Buffer.from([3, 0]));
+  h.finish();
+  await h.until(() => h.upstream[0]?.sent.length === 1);
+  const upstream = h.upstream[0];
+  assert.ok(upstream.sent[0].setup);
+  upstream.receive({ setupComplete: {} });
+  await h.until(() => upstream.sent.length === 4);
+  assert.deepEqual(
+    upstream.sent
+      .slice(1)
+      .map(({ realtimeInput }) =>
+        realtimeInput.audio
+          ? [...Buffer.from(realtimeInput.audio.data, "base64")]
+          : realtimeInput,
+      ),
+    [[1, 0, 2, 0], [3, 0], { audioStreamEnd: true }],
+  );
+  upstream.receive({
+    serverContent: { inputTranscription: { text: "cat dog" } },
+  });
+  await h.wait(({ type }) => type === "segment");
+  assert.equal(
+    h.messages.some(({ type }) => type === "complete"),
+    false,
+  );
+  upstream.receive({
+    serverContent: { interimInputTranscription: { text: "fish" } },
+  });
+  await h.wait(({ type }) => type === "partial");
+  upstream.receive({
+    serverContent: { inputTranscription: { text: "fish", finished: true } },
+  });
+  await h.wait(({ type }) => type === "complete");
+  assert.deepEqual(
+    h.messages.filter(({ type }) => type === "segment").map(({ text }) => text),
+    ["cat dog", "fish"],
+  );
+  assert.equal(h.streams.length, 0);
+});
+
+test("Gemini rejects Chirp tickets before opening an upstream stream", async (t) => {
+  const h = await geminiHarness(t);
+  h.start();
+  assert.equal(
+    (await h.wait(({ type }) => type === "error")).code,
+    "authenticationFailure",
+  );
+  assert.equal(h.upstream.length, 0);
+});
+
+test("an unresolved Gemini interim is forwarded without becoming a committed answer", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup();
+  upstream.receive({
+    serverContent: { interimInputTranscription: { text: "ca" } },
+  });
+  await h.wait(({ type }) => type === "partial");
+  h.finish();
+  await h.wait(({ type }) => type === "audioFlushed");
+  assert.equal(
+    h.messages.some(({ type }) =>
+      ["segment", "complete", "error"].includes(type),
+    ),
+    false,
+  );
+});
+
+test("an explicitly acknowledged empty Gemini response can complete", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup();
+  h.finish();
+  await h.until(() =>
+    upstream.sent.some(({ realtimeInput }) => realtimeInput?.audioStreamEnd),
+  );
+  upstream.receive({
+    serverContent: { inputTranscription: { finished: true, text: "" } },
+  });
+  await h.wait(({ type }) => type === "complete");
+  assert.deepEqual(
+    h.messages.map(({ type }) => type),
+    ["ready", "audioFlushed", "complete"],
+  );
+  assert.equal(
+    h.messages.some(({ type }) => type === "segment"),
+    false,
+  );
+});
+
+test("Gemini fast completion still waits for the upstream flush write", async (t) => {
+  const h = await geminiHarness(t, {
+    quietDrainMs: 2000,
+    signalledDrainMs: 2000,
+  });
+  const upstream = await h.setup();
+  upstream.holdFlush = true;
+  upstream.receive({
+    serverContent: { inputTranscription: { text: "cat dog fish" } },
+  });
+  await h.wait(({ type }) => type === "segment");
+  assert.equal(h.messages[0].settledCompletion, true);
+  h.sendAudio(Buffer.from([4, 0]));
+  h.finish(1);
+  await h.until(() => upstream.releaseFlush);
+  assert.deepEqual(
+    upstream.sent.slice(-2).map(({ realtimeInput }) => realtimeInput),
+    [
+      { audio: { mimeType: "audio/pcm;rate=16000", data: "BAA=" } },
+      { audioStreamEnd: true },
+    ],
+  );
+  assert.equal(
+    h.messages.some(({ type }) => type === "complete"),
+    false,
+  );
+  upstream.releaseFlush();
+  await h.wait(({ type }) => type === "complete");
+  assert.deepEqual(
+    h.messages.slice(-2).map(({ type }) => type),
+    ["audioFlushed", "complete"],
+  );
+  assert.equal(h.messages.filter(({ type }) => type === "complete").length, 1);
+});
+
+test("Gemini can fast-complete after the flush only for the current settled revision", async (t) => {
+  const h = await geminiHarness(t, {
+    quietDrainMs: 2000,
+    signalledDrainMs: 2000,
+  });
+  const upstream = await h.setup();
+  h.finish();
+  await h.until(() =>
+    upstream.sent.some(({ realtimeInput }) => realtimeInput?.audioStreamEnd),
+  );
+  const receive = (serverContent) => upstream.receive({ serverContent });
+  const accept = (settledRevision) =>
+    h.ws.send(
+      JSON.stringify({
+        type: "acceptSettled",
+        utteranceId: configuration.utteranceId,
+        settledRevision,
+      }),
+    );
+  receive({
+    inputTranscription: { text: "cat" },
+    interimInputTranscription: { text: "don't" },
+  });
+  assert.equal(
+    (await h.wait(({ type }) => type === "segment")).interimText,
+    "don't",
+  );
+  accept(1);
+  receive({ inputTranscription: { text: "don't know" } });
+  await h.wait(({ text }) => text === "don't know");
+  accept(1);
+  assert.equal(
+    h.messages.some(({ type }) => type === "complete"),
+    false,
+  );
+  accept(2);
+  await h.wait(({ type }) => type === "complete");
+});
+
+test("a Gemini speech-state signal alone does not reject an empty result", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup();
+  h.finish();
+  await h.until(() =>
+    upstream.sent.some(({ realtimeInput }) => realtimeInput?.audioStreamEnd),
+  );
+  upstream.receive({ serverContent: { speechState: "SPEECH" } });
+  upstream.receive({
+    serverContent: { inputTranscription: { finished: true, text: "" } },
+  });
+  await h.wait(({ type }) => type === "complete");
+});
+
+test("a Gemini error after an earlier committed word still fails the trial", async (t) => {
+  const h = await geminiHarness(t, { quietDrainMs: 2000 });
+  const upstream = await h.setup();
+  upstream.receive({
+    serverContent: { inputTranscription: { text: "cat" } },
+  });
+  await h.wait(({ type }) => type === "segment");
+  h.finish();
+  await h.wait(({ type }) => type === "audioFlushed");
+  upstream.receive({ error: { code: 8 } });
+  assert.equal(
+    (await h.wait(({ type }) => type === "error")).code,
+    "quotaExceeded",
+  );
+  assert.equal(
+    h.messages.some(({ type }) => type === "complete"),
+    false,
+  );
+});
+
+test("a failed Gemini flush does not acknowledge audio delivery", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup();
+  upstream.holdFlush = true;
+  h.finish();
+  await h.until(() => upstream.releaseFlush);
+  upstream.releaseFlush(new Error("send failed"));
+  await h.wait(({ type }) => type === "error");
+  assert.equal(
+    h.messages.some(
+      ({ type }) => type === "audioFlushed" || type === "complete",
+    ),
+    false,
+  );
+});
+
+test("an older Gemini client gets only the original segment, partial and completion messages", async (t) => {
+  const h = await geminiHarness(t);
+  const upstream = await h.setup(false);
+  assert.equal(h.messages[0].settledCompletion, undefined);
+  upstream.receive({
+    serverContent: {
+      inputTranscription: { text: "cat" },
+      interimInputTranscription: { text: "do" },
+    },
+  });
+  await h.wait(({ type }) => type === "partial");
+  upstream.receive({ serverContent: { inputTranscription: { text: "dog" } } });
+  h.finish();
+  await h.wait(({ type }) => type === "complete");
+  assert.deepEqual(
+    h.messages.slice(1).map(({ type }) => type),
+    ["segment", "partial", "segment", "complete"],
+  );
+  assert.equal(h.messages[1].interimText, undefined);
+});
+
+const geminiDrain = async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const upstream = new FakeGemini();
+  const stream = createGeminiStreamFactory(async () => upstream, {
+    now: () => Date.now(),
+  })();
+  const segments = [];
+  stream.on("data", ({ results }) => {
+    if (results[0].isFinal)
+      segments.push(results[0].alternatives[0].transcript);
+  });
+  let ends = 0;
+  stream.on("end", () => ends++);
+  t.after(() => stream.destroy());
+  stream.write({ model: "gemini" });
+  await Promise.resolve();
+  upstream.receive({ setupComplete: {} });
+  stream.write({ audio: Buffer.from([1, 0]) });
+  return {
+    finish: () => stream.end(),
+    receive: (serverContent) => upstream.receive({ serverContent }),
+    tick: (ms) => t.mock.timers.tick(ms),
+    segments,
+    ends: () => ends,
+  };
+};
+
+test("only the first post-flush generationComplete starts the 800 ms window", async (t) => {
+  const g = await geminiDrain(t);
+  g.receive({
+    inputTranscription: { text: "cat dog" },
+    generationComplete: true,
+  });
+  g.finish();
+  g.receive({ turnComplete: true, interactionStatus: "IDLE" });
+  g.tick(1000);
+  assert.equal(g.ends(), 0);
+  g.receive({ generationComplete: true });
+  g.tick(600);
+  g.receive({ generationComplete: true });
+  g.tick(199);
+  assert.equal(g.ends(), 0);
+  g.tick(1);
+  assert.equal(g.ends(), 1);
+});
+
+test("new final text extends the Gemini drain and unresolved interim blocks it", async (t) => {
+  const g = await geminiDrain(t);
+  g.receive({ inputTranscription: { text: "cat dog" } });
+  g.finish();
+  g.receive({ generationComplete: true });
+  g.tick(799);
+  g.receive({ interimInputTranscription: { text: "fi" } });
+  g.tick(1000);
+  assert.equal(g.ends(), 0);
+  g.receive({ inputTranscription: { text: "fish" } });
+  g.tick(799);
+  assert.equal(g.ends(), 0);
+  g.tick(1);
+  assert.equal(g.ends(), 1);
+  assert.deepEqual(g.segments, ["cat dog", "fish"]);
+});
+
+test("settled incomplete Gemini responses without a fresh generationComplete use the 3 s fallback", async (t) => {
+  const g = await geminiDrain(t);
+  g.finish();
+  g.tick(2300);
+  g.receive({ inputTranscription: { text: "cat dog" } });
+  g.tick(699);
+  assert.equal(g.ends(), 0);
+  g.tick(1);
+  assert.equal(g.ends(), 1);
+  assert.deepEqual(g.segments, ["cat dog"]);
+});
+
+test("Gemini turn metadata and an empty segment before finish do not end capture", async (t) => {
+  const g = await geminiDrain(t);
+  g.receive({ inputTranscription: { finished: true, text: "" } });
+  g.finish();
+  g.receive({
+    generationComplete: true,
+    turnComplete: true,
+    interactionStatus: "IDLE",
+    interrupted: true,
+  });
+  g.tick(5000);
+  assert.equal(g.ends(), 0);
+  assert.deepEqual(g.segments, []);
+});
 
 test("tickets bind origin and relay audience, expire, and reject tampering", () => {
   const token = issueChirp3Ticket(claims, secret, 100000);

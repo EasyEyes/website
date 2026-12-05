@@ -126,3 +126,5 @@ netlify/functions/study-phrase-analysis/source-index.json
 /tasks/
 
 notes/
+
+.playwright-cli/

@@ -102,6 +102,29 @@ rate checks. Google finalization waits are normally cut short by the client's
 guard. Quotas, maximum instances, and billing alerts must be configured in the
 project. None of these controls guarantees a spending ceiling against abuse.
 
+## Optional Gemini Live route
+
+The same Cloud Run image can also serve `gemini-3.5-transcribe-live` at
+`/v1/gemini/stream`. Leave all Gemini variables unset to keep the route off.
+
+1. Enable the Gemini Enterprise Agent Platform API (`aiplatform.googleapis.com`)
+   and give the Cloud Run service identity permission to call Live prediction.
+   The relay uses Application Default Credentials; no Google key is required.
+2. Set `GEMINI_LIVE_LOCATION` to `us` or `eu` in Cloud Run. Set
+   `GEMINI_LIVE_RELAY_URL` in Cloud Run and Netlify Functions to the same
+   `wss://<relay-host>/v1/gemini/stream` URL. Set `GEMINI_LIVE_TICKET_SECRET`
+   in both environments to the same dedicated secret, distinct from Chirp's.
+3. Add `gemini-live` to the published allowed values of
+   `rsvpReadingSTTProvider` without changing its default. Select it in a test
+   condition and compile against that Glossary version. Verify with a private
+   Pavlovia pilot before enabling access to participant studies.
+
+The relay uses `VERBATIM`, the condition language, and the current trial's
+targets when keyterms are enabled. It keeps session resumption off and does not
+persist audio or transcripts. Verify data retention and permitted use for this
+model and Cloud project separately from Cloud Speech-to-Text before sending
+participant data.
+
 ## Verification
 
 `npm test` runs loopback WebSocket and real Google SDK/protobuf tests against a
