@@ -171,10 +171,7 @@ export const prolificHandler = async (
     }
 
     return responseWrapper(statusCode, data);
-  } else if (
-    task.includes("filter-sets") ||
-    task.includes("participant-groups")
-  ) {
+  } else if (task.includes("filter-sets")) {
     const authToken = event.headers.authorization;
     if (!authToken) {
       return responseWrapper(401, { error: "Authorization token missing" });
@@ -233,6 +230,96 @@ export const prolificHandler = async (
     } catch (error) {
       console.error("ERROR", error);
       return responseWrapper(500, { error: error.message });
+    }
+  } else if (task.includes("participant-groups")) {
+    // Scientist-authenticated metadata only. Explicit projects never use fallback.
+    let stage = "project";
+    const failure = (status, headers?) =>
+      responseWrapper(
+        status,
+        {
+          error: `Prolific participant-group verification failed (HTTP ${status}).`,
+          stage,
+          status,
+        },
+        headers,
+      );
+    try {
+      const authToken = event.headers.authorization;
+      if (!authToken) return failure(401);
+      const options = {
+        method: "GET",
+        headers: {
+          Authorization: authToken,
+          "Content-Type": "application/json",
+        },
+        redirect: "error",
+      };
+      const projectId = event.queryStringParameters?.project_id;
+      stage = projectId ? "project" : "workspace";
+      const scopeResponse = await fetch(
+        projectId
+          ? `https://api.prolific.com/api/v1/projects/${encodeURIComponent(
+              projectId,
+            )}/`
+          : "https://api.prolific.com/api/v1/workspaces/",
+        options,
+      );
+      if (!scopeResponse.ok)
+        return failure(scopeResponse.status, scopeResponse.headers);
+      const scope = await scopeResponse.json();
+      if (projectId && scope?.id !== projectId) return failure(502);
+      const workspaceId = projectId
+        ? typeof scope.workspace === "string"
+          ? scope.workspace
+          : scope.workspace?.id
+        : scope.results?.[0]?.id || scope[0]?.id;
+      if (typeof workspaceId !== "string" || !workspaceId.trim())
+        return failure(502);
+
+      stage = "groups";
+      let url = `https://api.prolific.com/api/v1/participant-groups/?workspace_id=${encodeURIComponent(
+        workspaceId,
+      )}`;
+      const results = [];
+      let expectedCount: number | undefined;
+      const visited = new Set<string>();
+      while (url) {
+        if (visited.has(url) || visited.size >= 50) return failure(502);
+        visited.add(url);
+        const response = await fetch(url, options);
+        if (!response.ok) return failure(response.status, response.headers);
+        const page = await response.json();
+        if (!Array.isArray(page?.results)) return failure(502);
+        if (page.count !== undefined) {
+          if (
+            !Number.isInteger(page.count) ||
+            page.count < 0 ||
+            (expectedCount !== undefined && page.count !== expectedCount)
+          )
+            return failure(502);
+          expectedCount = page.count;
+        }
+        results.push(...page.results);
+        if (page.next == null || page.next === "") break;
+        if (typeof page.next !== "string") return failure(502);
+        const next = new URL(page.next, url);
+        if (
+          next.origin !== "https://api.prolific.com" ||
+          next.pathname !== "/api/v1/participant-groups/" ||
+          next.searchParams.get("workspace_id") !== workspaceId ||
+          next.username ||
+          next.password
+        )
+          return failure(502);
+        url = next.href;
+      }
+      if (expectedCount !== undefined && expectedCount !== results.length)
+        return failure(502);
+      return responseWrapper(200, { results });
+    } catch {
+      // Never log request objects, credentials, rosters, or raw upstream bodies.
+      return failure(502);
     }
   } else if (task.includes("projects") && task.includes("studies")) {
     // The project studies endpoint lists all studies when pagination is omitted.
