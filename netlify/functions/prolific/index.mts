@@ -17,9 +17,6 @@ export const prolificUpstreamFetch = async (
   }
 };
 
-const fetch = (url: string, options: Record<string, any>) =>
-  prolificUpstreamFetch(url, options);
-
 export const responseWrapper = (statusCode, body, upstreamHeaders?) => {
   const retryAfter = upstreamHeaders?.get?.("Retry-After");
   return {
@@ -39,7 +36,10 @@ export const responseWrapper = (statusCode, body, upstreamHeaders?) => {
   };
 };
 
-const handler = async (event, context) => {
+export const prolificHandler = async (
+  event,
+  fetch = (url, options) => prolificUpstreamFetch(url, options),
+) => {
   let statusCode, data, upstreamHeaders;
 
   if (event.httpMethod === "OPTIONS") {
@@ -229,80 +229,94 @@ const handler = async (event, context) => {
 
     return responseWrapper(statusCode, data, upstreamHeaders);
   } else if (task.includes("participant-groups")) {
-    // ! participant groups
+    // Scientist-authenticated metadata only. Explicit projects never use fallback.
+    let stage = "project";
+    const failure = (status, headers?) =>
+      responseWrapper(
+        status,
+        {
+          error: `Prolific participant-group verification failed (HTTP ${status}).`,
+          stage,
+          status,
+        },
+        headers,
+      );
     try {
-      // Extract authorization token from headers
       const authToken = event.headers.authorization;
-
-      if (!authToken) {
-        return responseWrapper(401, { error: "Authorization token missing" });
-      }
-
-      // Step 1: Get workspace ID from workspaces API
-      const workspacesResponse = await fetch(
-        "https://api.prolific.com/api/v1/workspaces/",
-        {
-          method: "GET",
-          headers: {
-            Authorization: authToken,
-            "Content-Type": "application/json",
-          },
+      if (!authToken) return failure(401);
+      const options = {
+        method: "GET",
+        headers: {
+          Authorization: authToken,
+          "Content-Type": "application/json",
         },
-      );
-
-      if (!workspacesResponse.ok) {
-        return responseWrapper(
-          workspacesResponse.status,
-          await workspacesResponse.json(),
-          workspacesResponse.headers,
-        );
-      }
-
-      const workspacesData = await workspacesResponse.json();
-
-      // Get the first workspace ID
-      const workspaceId =
-        workspacesData.results?.[0]?.id || workspacesData[0]?.id;
-
-      if (!workspaceId) {
-        return responseWrapper(404, {
-          error: "No workspace found for this account",
-        });
-      }
-
-      // Step 2: Fetch participant groups for the workspace
-      const participantGroupsResponse = await fetch(
-        `https://api.prolific.com/api/v1/participant-groups/?workspace_id=${workspaceId}`,
-        {
-          method: "GET",
-          headers: {
-            Authorization: authToken,
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      if (!participantGroupsResponse.ok) {
-        return responseWrapper(
-          participantGroupsResponse.status,
-          await participantGroupsResponse.json(),
-          participantGroupsResponse.headers,
-        );
-      }
-
-      data = await participantGroupsResponse.json();
-      statusCode = participantGroupsResponse.status;
-      upstreamHeaders = participantGroupsResponse.headers;
-    } catch (error) {
-      console.error("ERROR", error);
-
-      data = {
-        error: error.message,
+        redirect: "error",
       };
-      statusCode = 500;
-    }
+      const projectId = event.queryStringParameters?.project_id;
+      stage = projectId ? "project" : "workspace";
+      const scopeResponse = await fetch(
+        projectId
+          ? `https://api.prolific.com/api/v1/projects/${encodeURIComponent(
+              projectId,
+            )}/`
+          : "https://api.prolific.com/api/v1/workspaces/",
+        options,
+      );
+      if (!scopeResponse.ok)
+        return failure(scopeResponse.status, scopeResponse.headers);
+      const scope = await scopeResponse.json();
+      const workspaceId = projectId
+        ? typeof scope.workspace === "string"
+          ? scope.workspace
+          : scope.workspace?.id
+        : scope.results?.[0]?.id || scope[0]?.id;
+      if (typeof workspaceId !== "string" || !workspaceId.trim())
+        return failure(502);
 
-    return responseWrapper(statusCode, data, upstreamHeaders);
+      stage = "groups";
+      let url = `https://api.prolific.com/api/v1/participant-groups/?workspace_id=${encodeURIComponent(
+        workspaceId,
+      )}`;
+      const results = [];
+      let expectedCount: number | undefined;
+      const visited = new Set<string>();
+      while (url) {
+        if (visited.has(url) || visited.size >= 50) return failure(502);
+        visited.add(url);
+        const response = await fetch(url, options);
+        if (!response.ok) return failure(response.status, response.headers);
+        const page = await response.json();
+        if (!Array.isArray(page?.results)) return failure(502);
+        if (page.count !== undefined) {
+          if (
+            !Number.isInteger(page.count) ||
+            page.count < 0 ||
+            (expectedCount !== undefined && page.count !== expectedCount)
+          )
+            return failure(502);
+          expectedCount = page.count;
+        }
+        results.push(...page.results);
+        if (page.next == null || page.next === "") break;
+        if (typeof page.next !== "string") return failure(502);
+        const next = new URL(page.next, url);
+        if (
+          next.origin !== "https://api.prolific.com" ||
+          next.pathname !== "/api/v1/participant-groups/" ||
+          next.searchParams.get("workspace_id") !== workspaceId ||
+          next.username ||
+          next.password
+        )
+          return failure(502);
+        url = next.href;
+      }
+      if (expectedCount !== undefined && expectedCount !== results.length)
+        return failure(502);
+      return responseWrapper(200, { results });
+    } catch {
+      // Never log request objects, credentials, rosters, or raw upstream bodies.
+      return failure(502);
+    }
   } else if (task.includes("projects") && task.includes("studies")) {
     // ! list project studies (GET with pagination)
     try {
@@ -369,4 +383,4 @@ const handler = async (event, context) => {
   return responseWrapper(404, { error: "Endpoint not found" });
 };
 
-export default nativeHandler(handler);
+export default nativeHandler((event) => prolificHandler(event));
