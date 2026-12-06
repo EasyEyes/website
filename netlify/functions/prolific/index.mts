@@ -265,6 +265,7 @@ export const prolificHandler = async (
       if (!scopeResponse.ok)
         return failure(scopeResponse.status, scopeResponse.headers);
       const scope = await scopeResponse.json();
+      if (projectId && scope?.id !== projectId) return failure(502);
       const workspaceId = projectId
         ? typeof scope.workspace === "string"
           ? scope.workspace

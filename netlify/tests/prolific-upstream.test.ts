@@ -52,7 +52,10 @@ test("participant groups use the selected project's workspace and flat scope", a
     urls.push(url);
     assert.equal(options.headers.Authorization, "Token fixture-scientist");
     if (url === "https://api.prolific.com/api/v1/projects/opaque-project/")
-      return Response.json({ workspace: "selected-workspace" });
+      return Response.json({
+        id: "opaque-project",
+        workspace: "selected-workspace",
+      });
     if (url === "https://api.prolific.com/api/v1/workspaces/")
       return Response.json({ results: [{ id: "other-workspace" }] });
     assert.equal(
@@ -180,4 +183,20 @@ test("incomplete group totals cannot become successful empty rosters", async () 
       ? Response.json({ results: [{ id: "workspace" }] })
       : Response.json({ results: [], count: 2, next: null })) as any);
   assert.equal(result.statusCode, 502);
+});
+
+test("selected-project metadata must identify the requested project", async () => {
+  let calls = 0;
+  const result = await prolificHandler(
+    groupRequest("expected-project"),
+    (async () => {
+      calls++;
+      return calls === 1
+        ? Response.json({ id: "different-project", workspace: "workspace" })
+        : Response.json({ results: [] });
+    }) as any,
+  );
+  assert.equal(result.statusCode, 502);
+  assert.equal(calls, 1);
+  assert.equal(JSON.parse(result.body).stage, "project");
 });
