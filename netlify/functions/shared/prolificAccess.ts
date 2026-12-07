@@ -22,7 +22,6 @@ type AccessFailure = {
   reason: string;
   status: number;
   upstreamStatus?: number;
-  ownerProjectStatus?: number;
 };
 
 export class AccessError extends Error {
@@ -91,12 +90,12 @@ export function createAccessHandler(
     let stage = "request";
     let reason = "validation_failed";
     let upstreamStatus: number | undefined;
-    let ownerProjectStatus: number | undefined;
     try {
       const input = await readInput(request);
       const { projectId, note = "" } = input;
+      const identityOnly = !deliver && Object.keys(input).length === 0;
       if (
-        !id(projectId) ||
+        (!identityOnly && !id(projectId)) ||
         Object.keys(input).some(
           (key) => key !== "projectId" && !(deliver && key === "note"),
         ) ||
@@ -105,12 +104,7 @@ export function createAccessHandler(
       )
         throw new AccessError(400);
 
-      stage = "workspace_configuration";
       const { workspaceId, ownerToken, ownerEmail } = config;
-      if (!workspaceId && !ownerToken && !ownerEmail && !deliver)
-        return response("disabled");
-      if (!id(workspaceId) || !ownerToken || !email(ownerEmail))
-        throw new AccessError(503);
       const scientist = request.headers.get("authorization");
       if (!scientist || !/^Token [^\s,]+$/u.test(scientist))
         throw new ScientistAuthenticationError();
@@ -157,50 +151,45 @@ export function createAccessHandler(
       if (!id(requester?.id) || !email(requester?.email))
         throw new AccessError(503);
 
+      if (identityOnly) return response("authenticated");
+
       const projectPath = `projects/${encodeURIComponent(projectId)}/`;
-      const project = await lookup(
-        "owner_project_lookup",
+      const visible = await lookup(
+        "scientist_project_lookup",
         projectPath,
-        owner,
+        scientist,
       ).catch((error) => {
-        if (
-          error instanceof AccessError &&
-          [401, 403, 404].includes(error.status)
-        ) {
-          ownerProjectStatus = upstreamStatus;
+        if (error instanceof AccessError && [403, 404].includes(error.status))
           return null;
-        }
         throw error;
       });
-      if (project && (project.id !== projectId || !id(project.workspace))) {
+      if (visible && (visible.id !== projectId || !id(visible.workspace)))
         throw new AccessError(503);
-      }
-      if (project?.workspace !== workspaceId) {
-        // Only expose an outside-workspace result for a scientist-visible project.
-        const visible = await lookup(
-          "scientist_project_lookup",
-          projectPath,
-          scientist,
-        );
-        if (
-          visible?.id !== projectId ||
-          !id(visible.workspace) ||
-          visible.workspace === workspaceId ||
-          (project && visible.workspace !== project.workspace)
-        )
-          throw new AccessError(503);
-        return response("outside", deliver ? 409 : 200);
-      }
+
+      const managed = id(workspaceId) && Boolean(ownerToken);
+      const useOwner =
+        managed && (!visible || visible.workspace === workspaceId);
+      const project = useOwner
+        ? await lookup("owner_project_lookup", projectPath, owner)
+        : visible;
+      const exactWorkspace = project?.workspace;
+      if (
+        project?.id !== projectId ||
+        !id(exactWorkspace) ||
+        (useOwner && exactWorkspace !== workspaceId) ||
+        (visible && exactWorkspace !== visible.workspace)
+      )
+        throw new AccessError(503);
 
       const workspace = await lookup(
         "workspace_lookup",
-        `workspaces/${encodeURIComponent(workspaceId)}/`,
-        owner,
+        `workspaces/${encodeURIComponent(exactWorkspace)}/`,
+        useOwner ? owner : scientist,
       );
       stage = "workspace_roster";
       const users = workspace?.users;
       if (
-        workspace?.id !== workspaceId ||
+        workspace?.id !== exactWorkspace ||
         !id(workspace.owner) ||
         !Array.isArray(users) ||
         users.some((user) => !id(user?.id) || !email(user?.email)) ||
@@ -209,21 +198,28 @@ export function createAccessHandler(
           users.length
       )
         throw new AccessError(503);
-      stage = "workspace_owner";
       const workspaceOwner = users.find((user) => user.id === workspace.owner);
-      if (!workspaceOwner || !sameEmail(workspaceOwner.email, ownerEmail)) {
-        throw new AccessError(503);
-      }
+      if (!workspaceOwner) throw new AccessError(503);
       stage = "scientist_membership";
       const member = users.find((user) =>
         sameEmail(user.email, requester.email),
       );
-      if (member?.id === requester.id) return response("member");
-      if (member || users.some((user) => user.id === requester.id)) {
+      // Public visibility can be broader than the right to create a draft.
+      if (
+        member?.id === requester.id &&
+        (visible?.type === "PRIVATE" || visible?.owner === requester.id)
+      )
+        return response("member");
+      if (member || users.some((user) => user.id === requester.id))
         throw new AccessError(503);
-      }
+
       stage = "project_owner";
-      if (project.owner !== workspaceOwner.id) throw new AccessError(503);
+      const requestable =
+        useOwner &&
+        email(ownerEmail) &&
+        sameEmail(workspaceOwner.email, ownerEmail) &&
+        project.owner === workspaceOwner.id;
+      if (!requestable) return response("nonmember", deliver ? 409 : 200);
 
       const contact = {
         projectId,
@@ -231,7 +227,10 @@ export function createAccessHandler(
         ownerEmail: workspaceOwner.email,
       };
       if (deliver) {
-        const outcome = await deliver({ ...contact, workspaceId }, note.trim());
+        const outcome = await deliver(
+          { ...contact, workspaceId: exactWorkspace },
+          note.trim(),
+        );
         return response(outcome ?? "accepted");
       }
       return Response.json(
@@ -256,7 +255,6 @@ export function createAccessHandler(
             : reason,
         status: responseStatus,
         ...(upstreamStatus === undefined ? {} : { upstreamStatus }),
-        ...(ownerProjectStatus === undefined ? {} : { ownerProjectStatus }),
       });
       return response("unavailable", responseStatus);
     }

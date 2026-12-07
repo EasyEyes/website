@@ -29,11 +29,15 @@ function fixture(
       );
     }
     if (route === "/api/v1/projects/project%20a/") {
-      assert.ok(
-        auth === "Token owner-secret" ||
-          (workspace !== "workspace" && auth === "Token scientist"),
-      );
-      return Response.json({ id: "project a", workspace, owner: "owner" });
+      if (auth === "Token scientist" && !member)
+        return new Response(null, { status: 404 });
+      assert.ok(["Token scientist", "Token owner-secret"].includes(auth ?? ""));
+      return Response.json({
+        id: "project a",
+        workspace,
+        owner: "owner",
+        type: "PRIVATE",
+      });
     }
     assert.equal(auth, "Token owner-secret");
     assert.equal(route, "/api/v1/workspaces/workspace/");
@@ -77,7 +81,7 @@ test("A1–A4: returns only the access information needed by the Compiler", asyn
   });
   assert.deepEqual(
     await (await fixture({ workspace: "other" })(request())).json(),
-    { status: "outside" },
+    { status: "unavailable" },
   );
   assert.equal((await fixture({ missingRoster: true })(request())).status, 503);
   assert.equal((await fixture({ identityStatus: 401 })(request())).status, 401);
@@ -129,7 +133,7 @@ test("A6–A9: submission revalidates access and passes only verified contacts t
   );
   assert.equal(
     (await fixture({ workspace: "other" }, deliver)(request())).status,
-    409,
+    503,
   );
   assert.equal(
     (await fixture({ identityStatus: 401 }, deliver)(request())).status,
@@ -163,24 +167,32 @@ test("A3: returns unavailable for upstream timeouts", async () => {
   assert.equal((await timedOut(request())).status, 503);
 });
 
-test("A4: a scientist-visible project outside EasyEyes allows the legacy action", async () => {
-  const fallback = createAccessHandler(config, async (url, options) => {
-    const path = new URL(url).pathname;
-    const auth = new Headers(options.headers).get("authorization");
-    if (path === "/api/v1/users/me/") {
+test("U10: an outside project can be verified with scientist-side workspace evidence", async () => {
+  const outside = createAccessHandler(config, async (url, options) => {
+    assert.equal(
+      new Headers(options.headers).get("authorization"),
+      "Token scientist",
+    );
+    if (url.endsWith("users/me/"))
       return Response.json({
         id: "researcher",
         email: "scientist@example.com",
       });
-    }
-    assert.equal(path, "/api/v1/projects/project%20a/");
-    if (auth === "Token owner-secret")
-      return new Response(null, { status: 404 });
-    assert.equal(auth, "Token scientist");
-    return Response.json({ id: "project a", workspace: "another-workspace" });
+    if (url.includes("projects/"))
+      return Response.json({
+        id: "project a",
+        workspace: "other",
+        owner: "researcher",
+        type: "PRIVATE",
+      });
+    return Response.json({
+      id: "other",
+      owner: "researcher",
+      users: [{ id: "researcher", email: "scientist@example.com" }],
+    });
   });
-  assert.deepEqual(await (await fallback(request())).json(), {
-    status: "outside",
+  assert.deepEqual(await (await outside(request())).json(), {
+    status: "member",
   });
 });
 
@@ -219,7 +231,6 @@ test("lookup diagnostics retain upstream status without logging upstream content
 test("A9: ambiguous rosters and owner mismatches never authorize mail", async () => {
   for (const patch of [
     { users: [] },
-    { users: [{ id: "owner", email: "wrong@example.com" }] },
     {
       users: [
         { id: "owner", email: "owner@example.com" },
@@ -273,13 +284,13 @@ test("A9: ambiguous rosters and owner mismatches never authorize mail", async ()
   }
 });
 
-test("A3: disabled and partial configuration stay distinct", async () => {
+test("U10: disabled and partial configuration cannot grant access", async () => {
   const noFetch = async () => {
     throw new Error("must not fetch");
   };
   assert.deepEqual(
     await (await createAccessHandler({}, noFetch)(request())).json(),
-    { status: "disabled" },
+    { status: "unavailable" },
   );
   const partial = await createAccessHandler(
     { workspaceId: "workspace" },
@@ -319,8 +330,38 @@ test("A9: inaccessible projects and wrong project owners cannot send mail", asyn
       },
     );
     const result = await handler(request());
-    assert.equal(result.status, 503);
-    assert.deepEqual(await result.json(), { status: "unavailable" });
+    assert.equal(result.status, inaccessible ? 503 : 409);
+    assert.deepEqual(await result.json(), {
+      status: inaccessible ? "unavailable" : "nonmember",
+    });
     assert.equal(sends, 0);
   }
+});
+
+test("U10: workspace membership cannot authorize a project the scientist cannot read", async () => {
+  const handler = createAccessHandler(config, async (url, options) => {
+    const auth = new Headers(options.headers).get("authorization");
+    if (url.endsWith("users/me/"))
+      return Response.json({
+        id: "researcher",
+        email: "Scientist@example.com",
+      });
+    if (url.includes("projects/"))
+      return auth === "Token scientist"
+        ? new Response(null, { status: 404 })
+        : Response.json({
+            id: "project a",
+            workspace: "workspace",
+            owner: "owner",
+          });
+    return Response.json({
+      id: "workspace",
+      owner: "owner",
+      users: [
+        { id: "owner", email: "owner@example.com" },
+        { id: "researcher", email: "Scientist@example.com" },
+      ],
+    });
+  });
+  assert.equal((await handler(request())).status, 503);
 });

@@ -26,9 +26,6 @@ test("native access handlers validate identity and deliver through Mailtrap with
     });
   try {
     for (const name of names) delete process.env[name];
-    assert.deepEqual(await (await lookup(request())).json(), {
-      status: "disabled",
-    });
     Object.assign(process.env, {
       PROLIFIC_ACCESS_WORKSPACE_ID: "workspace",
       PROLIFIC_ACCESS_OWNER_TOKEN: "owner-token",
@@ -54,12 +51,18 @@ test("native access handlers validate identity and deliver through Mailtrap with
           email: "scientist@example.com",
         });
       }
-      assert.equal(auth, "Token owner-token");
+      if (
+        String(url).endsWith("projects/project/") &&
+        auth === "Token scientist" &&
+        !member
+      )
+        return new Response(null, { status: 404 });
       if (String(url).endsWith("projects/project/"))
         return Response.json({
           id: "project",
           workspace: "workspace",
           owner: "owner",
+          type: "PRIVATE",
         });
       assert.equal(
         url,

@@ -126,7 +126,9 @@ test("workspace metadata follows the selected project", async () => {
       upstream.mock.calls.map(({ arguments: [url] }) => url),
       [
         "https://api.prolific.com/api/v1/projects/project-123/",
-        `https://api.prolific.com/api/v1/${endpoint}/?${query}=selected-workspace`,
+        `https://api.prolific.com/api/v1/${endpoint}/?${encodeURIComponent(
+          query,
+        )}=selected-workspace`,
       ],
     );
   }
@@ -203,7 +205,8 @@ test("participant groups use the recognized workspace scope with and without a s
       const expectedWorkspace = projectId
         ? "selected-workspace"
         : "account-workspace";
-      return request.searchParams.get("workspace_id") === expectedWorkspace
+      return request.searchParams.get("workspace_id") ===
+        expectedWorkspace
         ? Response.json(groups)
         : Response.json(
             {
@@ -341,7 +344,10 @@ test("group pagination collects all scoped pages and rejects incomplete or unsaf
       if (mode === "loop") return Response.json({ results: [], next: url });
       return Response.json({
         results: [{ id: `group-${groupCalls}`, name: `Group ${groupCalls}` }],
-        next: groupCalls === 1 ? "?workspace_id=workspace&offset=1" : null,
+        next:
+          groupCalls === 1
+            ? "?workspace_id=workspace&offset=1"
+            : null,
       });
     }) as any);
     assert.equal(result.statusCode, mode === "complete" ? 200 : 502, mode);
@@ -390,4 +396,47 @@ test("selected-project metadata must identify the requested project", async () =
   assert.equal(result.statusCode, 502);
   assert.equal(calls, 1);
   assert.equal(JSON.parse(result.body).stage, "project");
+});
+
+test("U10: a scoped draft must match the verified project before the proxy can write", async () => {
+  const request = {
+    ...projectStudiesRequest,
+    httpMethod: "POST",
+    path: "/.netlify/functions/prolific/studies/",
+    queryStringParameters: { project_id: "project-123" },
+    body: JSON.stringify({ project: "project-123" }),
+  };
+  const upstream = mock.fn(async () =>
+    Response.json({ id: "draft-123", status: "UNPUBLISHED" }),
+  );
+  const denied = async () => Response.json({ status: "nonmember" });
+  const verified = async (input: Request) => {
+    assert.equal(input.headers.get("authorization"), "Token example");
+    assert.deepEqual(await input.json(), { projectId: "project-123" });
+    return Response.json({ status: "member" });
+  };
+
+  assert.equal(
+    (await prolificHandler(request, upstream as any, denied)).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await prolificHandler(
+        {
+          ...request,
+          body: JSON.stringify({ project: "other" }),
+        },
+        upstream as any,
+        verified,
+      )
+    ).statusCode,
+    400,
+  );
+  assert.equal(upstream.mock.callCount(), 0);
+  assert.equal(
+    (await prolificHandler(request, upstream as any, verified)).statusCode,
+    200,
+  );
+  assert.equal(upstream.mock.callCount(), 1);
 });

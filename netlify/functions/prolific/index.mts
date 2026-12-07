@@ -1,6 +1,8 @@
 import nodeFetch, { Response as UpstreamResponse } from "node-fetch";
 import { nativeHandler, type FunctionRequest } from "../shared/nativeHandler";
 
+import { accessConfig, createAccessHandler } from "../shared/prolificAccess";
+
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
 export const prolificUpstreamFetch = async (
@@ -56,6 +58,7 @@ const readLookupBody = async (response: UpstreamResponse) => {
 export const prolificHandler = async (
   event: FunctionRequest,
   fetch = prolificUpstreamFetch,
+  checkAccess = createAccessHandler(accessConfig()),
 ) => {
   let statusCode, data, upstreamHeaders;
 
@@ -97,6 +100,40 @@ export const prolificHandler = async (
     !task.includes("projects")
   ) {
     // ! study
+    // Compiler requests include the exact project. Other proxy clients keep
+    // their existing Prolific-token authorization.
+    const projectId = event.queryStringParameters?.project_id;
+    if (projectId !== undefined) {
+      let payload: { project?: string } | null;
+      try {
+        payload = JSON.parse(event.body ?? "");
+      } catch {
+        return responseWrapper(400, {
+          error: "Invalid Prolific study settings",
+        });
+      }
+      if (
+        event.httpMethod !== "POST" ||
+        !projectId ||
+        payload?.project !== projectId
+      )
+        return responseWrapper(400, { error: "Invalid Prolific project" });
+      const decision = await checkAccess(
+        new Request("https://api.prolific.com/", {
+          method: "POST",
+          headers: { authorization: event.headers.authorization ?? "" },
+          body: JSON.stringify({ projectId }),
+        }),
+      );
+      const { status } = await decision.json();
+      if (status !== "member")
+        return responseWrapper(
+          status === "invalid_token" ? 401 : status === "nonmember" ? 403 : 424,
+          {
+            error: "Prolific project access could not be confirmed.",
+          },
+        );
+    }
     try {
       const response = await fetch(`https://api.prolific.com/api/v1/${task}`, {
         method: "POST",
