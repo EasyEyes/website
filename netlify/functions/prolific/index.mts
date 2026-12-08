@@ -3,6 +3,11 @@ import { nativeHandler, type FunctionRequest } from "../shared/nativeHandler";
 
 import { accessConfig, createAccessHandler } from "../shared/prolificAccess";
 
+import {
+  prolificOperation,
+  withProlificLogging,
+} from "../shared/prolificLogging";
+
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
 export const prolificUpstreamFetch = async (
@@ -85,8 +90,6 @@ export const prolificHandler = async (
       data = await response.json();
       statusCode = 200;
     } catch (error) {
-      console.error("ERROR", error);
-
       data = {
         error: error.message,
       };
@@ -150,8 +153,6 @@ export const prolificHandler = async (
       // Preserve Prolific's validation/authentication status as well as its body.
       statusCode = response.status;
     } catch (error) {
-      console.error("ERROR", error);
-
       data = {
         error: error.message,
       };
@@ -175,8 +176,6 @@ export const prolificHandler = async (
       statusCode = response.status;
       upstreamHeaders = response.headers;
     } catch (error) {
-      console.error("ERROR", error);
-
       data = {
         error: error.message,
       };
@@ -199,8 +198,6 @@ export const prolificHandler = async (
       data = await response.text();
       statusCode = 200;
     } catch (error) {
-      console.error("ERROR", error);
-
       data = {
         error: error.message,
       };
@@ -265,7 +262,6 @@ export const prolificHandler = async (
         response.headers,
       );
     } catch (error) {
-      console.error("ERROR", error);
       return responseWrapper(500, { error: error.message });
     }
   } else if (task.includes("participant-groups")) {
@@ -373,8 +369,6 @@ export const prolificHandler = async (
       statusCode = response.status;
       upstreamHeaders = response.headers;
     } catch (error) {
-      console.error("ERROR", error);
-
       data = {
         error: error.message,
       };
@@ -397,8 +391,6 @@ export const prolificHandler = async (
       data = await response.json();
       statusCode = 200;
     } catch (error) {
-      console.error("ERROR", error);
-
       data = {
         error: error.message,
       };
@@ -411,4 +403,38 @@ export const prolificHandler = async (
   return responseWrapper(404, { error: "Endpoint not found" });
 };
 
-export default nativeHandler(prolificHandler);
+export default withProlificLogging("prolific", (request, log) => {
+  const upstream: typeof prolificUpstreamFetch = async (url, options) => {
+    const operation = prolificOperation(new URL(url).pathname);
+    const started = performance.now();
+    try {
+      const response = await prolificUpstreamFetch(url, options);
+      log(response.ok ? "info" : "warn", "upstream_response", {
+        operation,
+        status: response.status,
+        durationMs: Math.round(performance.now() - started),
+      });
+      return response;
+    } catch (error) {
+      log("error", "upstream_failed", {
+        operation,
+        reason:
+          error instanceof Error && error.name === "AbortError"
+            ? "upstream_timeout"
+            : "upstream_request_failed",
+        durationMs: Math.round(performance.now() - started),
+      });
+      throw error;
+    }
+  };
+  const checkAccess = createAccessHandler(
+    accessConfig(),
+    fetch,
+    undefined,
+    (failure) => log("warn", "prolific_access_lookup_failed", failure),
+    (outcome) => log("info", "access_outcome", { outcome }),
+  );
+  return nativeHandler((event) =>
+    prolificHandler(event, upstream, checkAccess),
+  )(request);
+});

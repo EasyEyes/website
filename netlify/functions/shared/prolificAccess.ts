@@ -30,12 +30,6 @@ export class AccessError extends Error {
   }
 }
 
-const response = (status: string, code = 200) =>
-  Response.json(
-    { status },
-    { status: code, headers: { "Cache-Control": "no-store" } },
-  );
-
 const id = (value: unknown): value is string =>
   typeof value === "string" &&
   value.length <= 256 &&
@@ -84,7 +78,15 @@ export function createAccessHandler(
   upstream: UpstreamFetch = fetch,
   deliver?: Deliver,
   reportFailure?: (failure: AccessFailure) => void,
+  reportOutcome?: (outcome: string) => void,
 ) {
+  const response = (status: string, code = 200) => {
+    reportOutcome?.(status);
+    return Response.json(
+      { status },
+      { status: code, headers: { "Cache-Control": "no-store" } },
+    );
+  };
   return async (request: Request) => {
     if (request.method !== "POST") return response("invalid_request", 405);
     let stage = "request";
@@ -227,12 +229,15 @@ export function createAccessHandler(
         ownerEmail: workspaceOwner.email,
       };
       if (deliver) {
+        stage = "delivery";
+        reason = "delivery_failed";
         const outcome = await deliver(
           { ...contact, workspaceId: exactWorkspace },
           note.trim(),
         );
         return response(outcome ?? "accepted");
       }
+      reportOutcome?.("nonmember");
       return Response.json(
         { status: "nonmember", ...contact },
         {
