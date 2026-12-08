@@ -228,7 +228,7 @@ test("lookup diagnostics retain upstream status without logging upstream content
   ]);
 });
 
-test("A9: ambiguous rosters and owner mismatches never authorize mail", async () => {
+test("A9: invalid rosters and inconsistent researcher identities never authorize mail", async () => {
   for (const patch of [
     { users: [] },
     {
@@ -300,42 +300,26 @@ test("U10: disabled and partial configuration cannot grant access", async () => 
   assert.deepEqual(await partial.json(), { status: "unavailable" });
 });
 
-test("A9: inaccessible projects and wrong project owners cannot send mail", async () => {
-  for (const inaccessible of [true, false]) {
-    let sends = 0;
-    const handler = createAccessHandler(
-      config,
-      async (url) => {
-        if (url.endsWith("users/me/"))
-          return Response.json({
-            id: "researcher",
-            email: "Scientist@example.com",
-          });
-        if (url.includes("projects/"))
-          return inaccessible
-            ? new Response(null, { status: 404 })
-            : Response.json({
-                id: "project a",
-                workspace: "workspace",
-                owner: "another-owner",
-              });
+test("A9: inaccessible projects cannot send mail", async () => {
+  let sends = 0;
+  const handler = createAccessHandler(
+    config,
+    async (url) => {
+      if (url.endsWith("users/me/"))
         return Response.json({
-          id: "workspace",
-          owner: "owner",
-          users: [{ id: "owner", email: "owner@example.com" }],
+          id: "researcher",
+          email: "Scientist@example.com",
         });
-      },
-      async () => {
-        sends++;
-      },
-    );
-    const result = await handler(request());
-    assert.equal(result.status, inaccessible ? 503 : 409);
-    assert.deepEqual(await result.json(), {
-      status: inaccessible ? "unavailable" : "nonmember",
-    });
-    assert.equal(sends, 0);
-  }
+      return new Response(null, { status: 404 });
+    },
+    async () => {
+      sends++;
+    },
+  );
+  const result = await handler(request());
+  assert.equal(result.status, 503);
+  assert.deepEqual(await result.json(), { status: "unavailable" });
+  assert.equal(sends, 0);
 });
 
 test("U10: workspace membership cannot authorize a project the scientist cannot read", async () => {

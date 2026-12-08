@@ -26,7 +26,7 @@ function mailBody(sender: string, details: AccessDetails, note: string) {
   const lines = [
     `${requesterEmail} requested access to the EasyEyes Prolific workspace.`,
     `_prolific1ProjectID: ${projectId}`,
-    `Project owner: ${ownerEmail}`,
+    `Access request recipient: ${ownerEmail}`,
     ...(note ? [`Note: ${note}`] : []),
     "To grant access, open Prolific, select the EasyEyes workspace, then use Team to manage the invitation.",
   ];

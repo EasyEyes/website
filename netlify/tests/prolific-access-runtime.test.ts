@@ -7,7 +7,7 @@ test("native access handlers validate identity and deliver through Mailtrap with
   const names = [
     "PROLIFIC_ACCESS_WORKSPACE_ID",
     "PROLIFIC_ACCESS_OWNER_TOKEN",
-    "PROLIFIC_ACCESS_OWNER_EMAIL",
+    "EasyEyes_OWNER_EMAIL",
     "MAILTRAP_TOKEN",
     "EMAIL_FROM",
   ];
@@ -29,7 +29,7 @@ test("native access handlers validate identity and deliver through Mailtrap with
     Object.assign(process.env, {
       PROLIFIC_ACCESS_WORKSPACE_ID: "workspace",
       PROLIFIC_ACCESS_OWNER_TOKEN: "owner-token",
-      PROLIFIC_ACCESS_OWNER_EMAIL: "owner@example.com",
+      EasyEyes_OWNER_EMAIL: "access-recipient@example.com",
       MAILTRAP_TOKEN: "mailtrap-token",
       EMAIL_FROM: "sender@example.com",
     });
@@ -39,7 +39,7 @@ test("native access handlers validate identity and deliver through Mailtrap with
         sends++;
         assert.equal(auth, "Bearer mailtrap-token");
         const message = JSON.parse(init!.body as string);
-        assert.deepEqual(message.to, [{ email: "owner@example.com" }]);
+        assert.deepEqual(message.to, [{ email: "access-recipient@example.com" }]);
         assert.ok(message.text.includes("scientist@example.com"));
         assert.ok(message.html.includes("/workspaces/workspace/team"));
         return Response.json({ success: true, message_ids: ["receipt"] });
@@ -61,7 +61,7 @@ test("native access handlers validate identity and deliver through Mailtrap with
         return Response.json({
           id: "project",
           workspace: "workspace",
-          owner: "owner",
+          owner: "project-owner",
           type: "PRIVATE",
         });
       assert.equal(
@@ -72,7 +72,7 @@ test("native access handlers validate identity and deliver through Mailtrap with
         id: "workspace",
         owner: "owner",
         users: [
-          { id: "owner", email: "owner@example.com" },
+          { id: "owner", email: "workspace-owner@example.com" },
           ...(member
             ? [{ id: "scientist", email: "scientist@example.com" }]
             : []),
@@ -85,7 +85,7 @@ test("native access handlers validate identity and deliver through Mailtrap with
       status: "nonmember",
       projectId: "project",
       requesterEmail: "scientist@example.com",
-      ownerEmail: "owner@example.com",
+      ownerEmail: "access-recipient@example.com",
     });
     assert.equal(sends, 0);
     assert.deepEqual(await (await submit(request())).json(), {

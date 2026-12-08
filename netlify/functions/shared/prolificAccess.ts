@@ -200,8 +200,8 @@ export function createAccessHandler(
           users.length
       )
         throw new AccessError(503);
-      const workspaceOwner = users.find((user) => user.id === workspace.owner);
-      if (!workspaceOwner) throw new AccessError(503);
+      if (!users.some((user) => user.id === workspace.owner))
+        throw new AccessError(503);
       stage = "scientist_membership";
       const member = users.find((user) =>
         sameEmail(user.email, requester.email),
@@ -216,17 +216,13 @@ export function createAccessHandler(
         throw new AccessError(503);
 
       stage = "project_owner";
-      const requestable =
-        useOwner &&
-        email(ownerEmail) &&
-        sameEmail(workspaceOwner.email, ownerEmail) &&
-        project.owner === workspaceOwner.id;
-      if (!requestable) return response("nonmember", deliver ? 409 : 200);
+      if (!useOwner || !email(ownerEmail))
+        return response("nonmember", deliver ? 409 : 200);
 
       const contact = {
         projectId,
         requesterEmail: requester.email,
-        ownerEmail: workspaceOwner.email,
+        ownerEmail,
       };
       if (deliver) {
         stage = "delivery";
@@ -275,5 +271,5 @@ class ScientistAuthenticationError extends AccessError {
 export const accessConfig = () => ({
   workspaceId: process.env.PROLIFIC_ACCESS_WORKSPACE_ID,
   ownerToken: process.env.PROLIFIC_ACCESS_OWNER_TOKEN,
-  ownerEmail: process.env.PROLIFIC_ACCESS_OWNER_EMAIL,
+  ownerEmail: process.env.EasyEyes_OWNER_EMAIL,
 });
