@@ -15,7 +15,12 @@ export default withProlificLogging("prolific-access-request", (request, log) =>
       (reason, upstreamStatus) =>
         log("warn", "access_delivery_failed", { reason, upstreamStatus }),
     ),
-    (failure) => log("warn", "prolific_access_lookup_failed", failure),
+    (failure) =>
+      log(
+        failure.status >= 500 ? "error" : "warn",
+        "prolific_access_lookup_failed",
+        failure,
+      ),
     (outcome) =>
       log(
         outcome === "delivery_unconfirmed" ? "warn" : "info",

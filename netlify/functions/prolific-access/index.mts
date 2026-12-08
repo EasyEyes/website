@@ -6,7 +6,12 @@ export default withProlificLogging("prolific-access", (request, log) =>
     accessConfig(),
     fetch,
     undefined,
-    (failure) => log("warn", "prolific_access_lookup_failed", failure),
+    (failure) =>
+      log(
+        failure.status >= 500 ? "error" : "warn",
+        "prolific_access_lookup_failed",
+        failure,
+      ),
     (outcome) => log("info", "access_outcome", { outcome }),
   )(request),
 );

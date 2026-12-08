@@ -92,13 +92,15 @@ test("access logs report successful outcomes and upstream failures without provi
     ),
   );
   assert.ok(
-    entries.some(
-      ({ requestId, event, stage, reason }) =>
-        requestId === "failure" &&
-        event === "prolific_access_lookup_failed" &&
-        stage === "scientist_identity" &&
-        reason === "upstream_timeout",
-    ),
+    error.mock.calls
+      .map(({ arguments: [line] }) => JSON.parse(String(line)))
+      .some(
+        ({ requestId, event, stage, reason }) =>
+          requestId === "failure" &&
+          event === "prolific_access_lookup_failed" &&
+          stage === "scientist_identity" &&
+          reason === "upstream_timeout",
+      ),
   );
   assert.ok(
     entries.some(
