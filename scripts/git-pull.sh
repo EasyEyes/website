@@ -22,7 +22,10 @@ fi
 # loudly, before touching any repo. Untracked files are safe (pull never
 # touches them) but worth surfacing.
 preflight_repo() {
-  if ! git -C "$1" diff --quiet || ! git -C "$1" diff --cached --quiet; then
+  # Each nested repository is checked separately. Its clean branch tip may
+  # differ from the parent pin, but staged pin changes still block the pull.
+  if ! git -C "$1" diff --quiet --ignore-submodules=all ||
+     ! git -C "$1" diff --cached --quiet --ignore-submodules=none; then
     echo "${RED}>>> Uncommitted changes in $1 — commit (or deliberately stash) before pulling${DEFAULT}"
     git -C "$1" status -sb | head -20
     exit 1
@@ -41,13 +44,13 @@ done
 # -c rebase.autoStash=false: never autostash, whatever the local config —
 # a dirty tree must abort the pull loudly, never round-trip through a stash.
 echo "${YELLOW}Pulling psychojs${DEFAULT}"
-git -C docs/experiment/threshold/psychojs -c rebase.autoStash=false pull --rebase
+git -C docs/experiment/threshold/psychojs -c rebase.autoStash=false pull --rebase --no-recurse-submodules
 
 echo "${YELLOW}Pulling threshold${DEFAULT}"
-git -C docs/experiment/threshold -c rebase.autoStash=false pull --rebase
+git -C docs/experiment/threshold -c rebase.autoStash=false pull --rebase --no-recurse-submodules
 
 echo "${YELLOW}Pulling threshold-scientist${DEFAULT}"
-git -C docs/experiment -c rebase.autoStash=false pull --rebase
+git -C docs/experiment -c rebase.autoStash=false pull --rebase --no-recurse-submodules
 
 echo "${YELLOW}Pulling website${DEFAULT}"
-git -c rebase.autoStash=false pull --rebase
+git -c rebase.autoStash=false pull --rebase --no-recurse-submodules
