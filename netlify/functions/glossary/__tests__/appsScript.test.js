@@ -19,6 +19,26 @@ function makeResponse(status, body) {
   };
 }
 
+function mockHtmlService() {
+  return {
+    createTemplate: (html) => ({
+      evaluate() {
+        return {
+          html,
+          message: this.message,
+          auditRunId: this.auditRunId,
+          setWidth() {
+            return this;
+          },
+          setHeight() {
+            return this;
+          },
+        };
+      },
+    }),
+  };
+}
+
 describe("Glossary Apps Script client", () => {
   test("places the audit action between update and report", () => {
     const menu = { addItem: jest.fn().mockReturnThis(), addToUi: jest.fn() };
@@ -27,13 +47,13 @@ describe("Glossary Apps Script client", () => {
     });
     onOpen();
     expect(menu.addItem.mock.calls).toEqual([
-      ["Update EasyEyes to use current Glossary", "showGlossaryUpdateDialog"],
-      ["Run Glossary audit", "showGlossaryAuditRequestDialog"],
-      ["View Glossary audit report", "showGlossaryAuditReport"],
+      ["Update EasyEyes to use current glossary", "showGlossaryUpdateDialog"],
+      ["Run glossary audit", "showGlossaryAuditRequestDialog"],
+      ["View glossary audit report", "showGlossaryAuditReport"],
     ]);
   });
   test.each([
-    [202, { id: "run-id", status: "queued" }, "Glossary audit requested."],
+    [202, { id: "run-id", status: "queued" }, "New glossary audit has begun."],
     [
       409,
       { id: "run-id", status: "queued", code: "audit_in_progress" },
@@ -42,12 +62,14 @@ describe("Glossary Apps Script client", () => {
     [502, { error: "Dispatch failed" }, "could not be started"],
   ])("standalone action reports HTTP %s", (status, body, message) => {
     const alert = jest.fn();
+    const showModalDialog = jest.fn();
     const fetch = jest.fn(() => makeResponse(status, body));
     const { runGlossaryAudit } = loadAppsScript({
       PropertiesService: {
         getScriptProperties: () => ({ getProperty: () => "existing-secret" }),
       },
-      SpreadsheetApp: { getUi: () => ({ alert }) },
+      SpreadsheetApp: { getUi: () => ({ alert, showModalDialog }) },
+      HtmlService: mockHtmlService(),
       UrlFetchApp: { fetch },
     });
     runGlossaryAudit();
@@ -58,7 +80,17 @@ describe("Glossary Apps Script client", () => {
     expect(fetch.mock.calls[0][1].headers["x-glossary-secret"]).toBe(
       "existing-secret",
     );
-    expect(alert).toHaveBeenCalledWith(expect.stringContaining(message));
+    if (body.id) {
+      expect(showModalDialog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: expect.stringContaining(message),
+          auditRunId: body.id,
+        }),
+        "Run glossary audit",
+      );
+    } else {
+      expect(alert).toHaveBeenCalledWith(expect.stringContaining(message));
+    }
   });
   test("builds the raw-row payload expected by the glossary function", () => {
     const { buildPayload } = loadAppsScript();
@@ -136,7 +168,7 @@ describe("Glossary Apps Script client", () => {
       ["name", "type"],
       ["_about", "text"],
     ];
-    const alert = jest.fn();
+    const showModalDialog = jest.fn();
     const fetch = jest
       .fn()
       .mockReturnValueOnce(makeResponse(200, { version: "3.2" }))
@@ -148,7 +180,7 @@ describe("Glossary Apps Script client", () => {
         getScriptProperties: () => ({ getProperty: () => "test-secret" }),
       },
       SpreadsheetApp: {
-        getUi: () => ({ alert }),
+        getUi: () => ({ showModalDialog }),
         getActiveSpreadsheet: () => ({
           getSheetByName: () => ({
             getDataRange: () => ({ getDisplayValues: () => rows }),
@@ -156,6 +188,7 @@ describe("Glossary Apps Script client", () => {
         }),
       },
       UrlFetchApp: { fetch },
+      HtmlService: mockHtmlService(),
     });
 
     pushGlossary();
@@ -171,17 +204,45 @@ describe("Glossary Apps Script client", () => {
     expect(fetch.mock.calls[1][1].headers["x-glossary-secret"]).toBe(
       "test-secret",
     );
-    expect(alert).toHaveBeenCalledWith(
-      expect.stringContaining("Glossary audit requested."),
+    expect(showModalDialog).toHaveBeenCalledTimes(1);
+    const [[dialog, title]] = showModalDialog.mock.calls;
+    expect(title).toBe("Update EasyEyes to use current glossary");
+    expect(dialog.message).toBe(
+      "Glossary pushed successfully. Version: 3.2\n\n" +
+        "New glossary audit has begun.\n" +
+        "Use “View glossary audit report” to review the result.",
     );
-    expect(alert).toHaveBeenCalledWith(
-      expect.stringContaining("Glossary pushed successfully. Version: 3.2"),
+    expect(dialog.auditRunId).toBe("audit-id");
+    expect(dialog.html).toContain(
+      "<footer>Audit Run ID: <?= auditRunId ?></footer>",
     );
   });
 
-  test("generated modal JavaScript parses without exposing a secret", () => {
-    const { buildGlossaryAuditReportHtml } = loadAppsScript();
-    const html = buildGlossaryAuditReportHtml();
+  test("report opens in a modeless dialog with a single title and uses parameter terminology", () => {
+    const showModelessDialog = jest.fn();
+    const { showGlossaryAuditReport } = loadAppsScript({
+      SpreadsheetApp: { getUi: () => ({ showModelessDialog }) },
+      HtmlService: {
+        createHtmlOutput: (html) => ({
+          html,
+          setWidth() {
+            return this;
+          },
+          setHeight() {
+            return this;
+          },
+        }),
+      },
+    });
+    showGlossaryAuditReport();
+    expect(showModelessDialog).toHaveBeenCalledTimes(1);
+    const [[{ html }, title]] = showModelessDialog.mock.calls;
+    expect(title).toBe("Glossary audit report");
+    expect(html).not.toContain(title);
+    expect(html).toContain("Find a parameter");
+    expect(html).toContain("Obsolete parameters still referenced");
+    expect(html).toContain("Parameters without detected references");
+    expect(html).toContain("Used parameters");
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
     expect(() => new vm.Script(script)).not.toThrow();
     expect(html).not.toContain("GLOSSARY_SECRET");

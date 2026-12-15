@@ -8,15 +8,16 @@ queries and report generator live here.
 ## Sheet flow
 
 Install the updated `netlify/functions/glossary/apps-script/update-glossary.gs`
-in the existing Glossary Apps Script project, then reopen the spreadsheet.
+in the existing glossary Apps Script project, then reopen the spreadsheet.
 
-- **Update EasyEyes to use current Glossary** publishes `InputParameters` through
+- **Update EasyEyes to use current glossary** publishes `InputParameters` through
   the existing glossary API. After a successful publication, it calls
   `glossary-audit?action=start` and queues the GitHub workflow.
-- **View Glossary audit report** opens a modal with saved runs, key search, and
-  expandable evidence. Its groups appear in this order: obsolete keys still
-  referenced, keys without detected references, and used keys. Source links open
-  the exact scanned GitHub commit. Removal links open the source before deletion.
+- **View glossary audit report** opens a dialog with saved runs, parameter search,
+  and expandable evidence. Drag its title bar to move it while working in the
+  spreadsheet. The report lists obsolete parameters still referenced, parameters
+  without detected references, and used parameters. Source links open the exact
+  scanned GitHub commit. Removal links open the source before deletion.
 
 A failed audit request does not undo or hide a successful glossary publication.
 An already active glossary audit is reused rather than dispatched again. Pending

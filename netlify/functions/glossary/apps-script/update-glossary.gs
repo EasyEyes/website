@@ -20,9 +20,9 @@ var NETLIFY_FUNCTION_URL = "https://easyeyes.app/.netlify/functions/glossary";
 var EXECUTION_TIMEOUT_PATTERN = /Exceeded maximum execution time/i;
 
 var GLOSSARY_MENU_LABELS = {
-  update: "Update EasyEyes to use current Glossary",
-  audit: "Run Glossary audit",
-  report: "View Glossary audit report",
+  update: "Update EasyEyes to use current glossary",
+  audit: "Run glossary audit",
+  report: "View glossary audit report",
 };
 
 function executionTimeoutScript_(action) {
@@ -49,7 +49,7 @@ function executionTimeoutScript_(action) {
 
 function showGlossaryTimeoutDialog(action) {
   if (!Object.hasOwn(GLOSSARY_MENU_LABELS, action))
-    throw new Error("Unknown Glossary menu action.");
+    throw new Error("Unknown glossary menu action.");
   var message =
     "Google Sheets limits Apps Script runs to six minutes in most accounts. " +
     "The " + GLOSSARY_MENU_LABELS[action] + " action reached the execution time limit. " +
@@ -85,16 +85,41 @@ function onOpen() {
     .addToUi();
 }
 
-function notify(message) {
+function notify(result, title) {
   try {
-    SpreadsheetApp.getUi().alert(message);
+    var ui = SpreadsheetApp.getUi();
+    if (typeof result === "string") {
+      ui.alert(result);
+      return;
+    }
+
+    var template = HtmlService.createTemplate(`<!doctype html>
+      <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <style>
+          body { margin: 16px; color: #202124; font: 14px/1.5 Arial, sans-serif; }
+          p { white-space: pre-line; }
+          button { font: inherit; padding: 6px 16px; }
+          footer { margin-top: 12px; color: #5f6368; font-size: 12px; overflow-wrap: anywhere; }
+        </style>
+      </head>
+      <body>
+        <p><?= message ?></p>
+        <button type="button" onclick="google.script.host.close()">Close</button>
+        <footer>Audit Run ID: <?= auditRunId ?></footer>
+      </body>
+      </html>`);
+    template.message = result.message;
+    template.auditRunId = result.auditRunId;
+    ui.showModalDialog(template.evaluate().setWidth(460).setHeight(220), title);
   } catch (e) {
-    Logger.log("[glossary] " + message);
+    Logger.log("[glossary] " + JSON.stringify(result));
   }
 }
 
 function pushGlossary() {
-  notify(runGlossaryUpdate());
+  notify(runGlossaryUpdate(), GLOSSARY_MENU_LABELS.update);
 }
 
 function showGlossaryUpdateDialog() {
@@ -108,7 +133,7 @@ function showGlossaryAuditRequestDialog() {
 function runGlossaryMenuAction(action) {
   if (action === "update") return runGlossaryUpdate(true);
   if (action === "audit") return requestGlossaryAuditResult_(true);
-  throw new Error("Unknown Glossary menu action.");
+  throw new Error("Unknown glossary menu action.");
 }
 
 function showGlossaryActionDialog_(action) {
@@ -139,17 +164,17 @@ function showGlossaryActionDialog_(action) {
       <script>
         ${executionTimeoutScript_(action)}
 
-        function showAlert(message) {
+        function showResult(result) {
           const runner = google.script.run;
           google.script.host.close();
-          runner.notify(message);
+          runner.notify(result, ${JSON.stringify(GLOSSARY_MENU_LABELS[action])});
         }
 
         withExecutionTimeoutHandler(
-          showAlert,
-          error => showAlert(error && error.message || 'The action was interrupted.'),
+          showResult,
+          error => showResult(error && error.message || 'The action was interrupted.'),
           () => openGlossaryTimeoutDialog(error => {
-            showAlert('Could not open the timeout dialog: ' + (error.message || String(error)));
+            showResult('Could not open the timeout dialog: ' + (error.message || String(error)));
           }),
         ).runGlossaryMenuAction(${JSON.stringify(action)});
       </script>
@@ -203,17 +228,9 @@ function runGlossaryUpdate(rethrowTimeout) {
 
   var version = JSON.parse(responseText).version;
   try {
-    var audit = requestGlossaryAudit();
-    return (
-      "Glossary pushed successfully. Version: " +
-        version +
-        "\n\n" +
-        (audit.alreadyRunning
-          ? "A glossary audit is already running."
-          : "Glossary audit requested.") +
-        " Run ID: " +
-        audit.id +
-        "\nUse View Glossary audit report to review the result."
+    return glossaryAuditResult_(
+      requestGlossaryAudit(),
+      "Glossary pushed successfully. Version: " + version + "\n\n",
     );
   } catch (error) {
     if (rethrowTimeout && EXECUTION_TIMEOUT_PATTERN.test(error.message)) throw error;
@@ -287,29 +304,33 @@ function callGlossaryAudit(action, payload) {
 function requestGlossaryAudit() {
   var result = callGlossaryAudit("start");
   if (!result.id)
-    throw new Error("The glossary audit service returned no run ID.");
+    throw new Error("The glossary audit service returned no audit run ID.");
   return result;
 }
 
 function runGlossaryAudit() {
-  notify(requestGlossaryAuditResult_());
+  notify(requestGlossaryAuditResult_(), GLOSSARY_MENU_LABELS.audit);
 }
 
 function requestGlossaryAuditResult_(rethrowTimeout) {
   try {
-    var audit = requestGlossaryAudit();
-    return (
-      (audit.alreadyRunning
-        ? "A glossary audit is already running."
-        : "Glossary audit requested.") +
-      " Run ID: " +
-      audit.id +
-      "\nUse View Glossary audit report to review the result."
-    );
+    return glossaryAuditResult_(requestGlossaryAudit(), "");
   } catch (error) {
     if (rethrowTimeout && EXECUTION_TIMEOUT_PATTERN.test(error.message)) throw error;
     return "The audit could not be started: " + error.message;
   }
+}
+
+function glossaryAuditResult_(audit, prefix) {
+  return {
+    message:
+      prefix +
+      (audit.alreadyRunning
+        ? "A glossary audit is already running."
+        : "New glossary audit has begun.") +
+      "\nUse “" + GLOSSARY_MENU_LABELS.report + "” to review the result.",
+    auditRunId: audit.id,
+  };
 }
 
 function listGlossaryAuditRuns() {
@@ -321,7 +342,7 @@ function getGlossaryAuditRun(runId) {
 }
 
 function showGlossaryAuditReport() {
-  SpreadsheetApp.getUi().showModalDialog(
+  SpreadsheetApp.getUi().showModelessDialog(
     HtmlService.createHtmlOutput(buildGlossaryAuditReportHtml())
       .setWidth(1000)
       .setHeight(700),
@@ -340,7 +361,6 @@ function buildGlossaryAuditReportHtml() {
     * { box-sizing: border-box; }
     body { margin: 0; color: #172b4d; background: #f5f7fb; font: 14px/1.5 Arial, sans-serif; }
     main { padding: 24px; }
-    h1 { margin: 0 0 6px; font-size: 24px; }
     h2 { margin: 0; font-size: 18px; }
     p { margin: 6px 0 16px; }
     .toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 20px 0 12px; }
@@ -367,15 +387,14 @@ function buildGlossaryAuditReportHtml() {
 </head>
 <body>
 <main>
-  <h1>Glossary audit report</h1>
-  <p>Review obsolete keys still referenced, keys without detected references, and current source references. Links open the scanned GitHub revision.</p>
+  <p>Review obsolete parameters still referenced, parameters without detected references, and current source references. Links open the scanned GitHub revision.</p>
   <div class="toolbar">
     <div class="control"><label for="run-select">Audit run</label><select id="run-select" disabled></select></div>
-    <div class="control"><label for="key-search">Find a key</label><input id="key-search" type="search" placeholder="Parameter name"></div>
+    <div class="control"><label for="key-search">Find a parameter</label><input id="key-search" type="search" placeholder="Parameter name"></div>
     <button id="refresh" type="button">Refresh</button>
   </div>
   <div id="status" role="status" aria-live="polite">Loading saved runs…</div>
-  <div id="counts" class="counts" aria-label="Key counts"></div>
+  <div id="counts" class="counts" aria-label="Parameter counts"></div>
   <div id="groups"></div>
 </main>
 <script>
@@ -436,12 +455,12 @@ ${executionTimeoutScript_("report")}
       node.textContent = pair[1] + ": " + findings.counts[pair[0]]; counts.appendChild(node);
     });
     var query = search.value.toLowerCase().trim();
-    [ ["obsoleteUsed", "Obsolete keys still referenced"], ["unused", "Keys without detected references"], ["used", "Used keys"] ].forEach(function (pair) {
+    [ ["obsoleteUsed", "Obsolete parameters still referenced"], ["unused", "Parameters without detected references"], ["used", "Used parameters"] ].forEach(function (pair) {
       var section = document.createElement("section");
       var entries = (findings[pair[0]] || []).filter(function (entry) { return entry.key.toLowerCase().indexOf(query) !== -1; });
       var heading = document.createElement("h2"); heading.textContent = pair[1] + " (" + entries.length + ")"; section.appendChild(heading);
       entries.forEach(function (entry) { section.appendChild(detail(entry, pair[0])); });
-      if (!entries.length) { var empty = document.createElement("div"); empty.className = "empty"; empty.textContent = query ? "No matching keys." : "No keys in this group."; section.appendChild(empty); }
+      if (!entries.length) { var empty = document.createElement("div"); empty.className = "empty"; empty.textContent = query ? "No matching parameters." : "No parameters in this group."; section.appendChild(empty); }
       groups.appendChild(section);
     });
   }
