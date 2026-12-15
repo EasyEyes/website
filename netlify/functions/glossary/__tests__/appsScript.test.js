@@ -53,6 +53,71 @@ describe("Glossary Apps Script client", () => {
     ]);
   });
   test.each([
+    ["update", "Updating EasyEyes …"],
+    ["audit", "Starting glossary audit …"],
+  ])(
+    "runs %s asynchronously and replaces progress with the result",
+    (action, label) => {
+      const showModalDialog = jest.fn();
+      const script = loadAppsScript({
+        SpreadsheetApp: { getUi: () => ({ showModalDialog }) },
+        HtmlService: {
+          createHtmlOutput: (html) => ({
+            html,
+            setWidth() {
+              return this;
+            },
+            setHeight() {
+              return this;
+            },
+          }),
+        },
+      });
+      script.showGlossaryActionDialog_(action);
+      const [[{ html }]] = showModalDialog.mock.calls;
+      expect(html).toContain(label);
+      expect(html).not.toContain("Dismiss");
+
+      let finishAction;
+      let finishNotification;
+      const progress = { hidden: false };
+      const close = jest.fn();
+      const notify = jest.fn();
+      const run = {
+        withSuccessHandler(handler) {
+          return {
+            withFailureHandler: () => ({
+              runGlossaryMenuAction: (requestedAction) => {
+                expect(requestedAction).toBe(action);
+                finishAction = handler;
+              },
+              notify: (...args) => {
+                notify(...args);
+                finishNotification = handler;
+              },
+            }),
+          };
+        },
+      };
+      vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], {
+        document: { getElementById: () => progress },
+        google: { script: { run, host: { close } } },
+      });
+
+      expect(progress.hidden).toBe(false);
+      finishAction("Job completed.");
+      expect(progress.hidden).toBe(true);
+      expect(notify).toHaveBeenCalledWith(
+        "Job completed.",
+        script.GLOSSARY_MENU_LABELS[action],
+      );
+      expect(close).not.toHaveBeenCalled();
+      finishNotification();
+      expect(close).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test.each([
     [202, { id: "run-id", status: "queued" }, "New glossary audit has begun."],
     [
       409,

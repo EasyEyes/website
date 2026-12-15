@@ -138,6 +138,7 @@ function runGlossaryMenuAction(action) {
 
 function showGlossaryActionDialog_(action) {
   // Keep an HTML client alive to receive the server execution timeout.
+  var progressLabel = action === "update" ? "Updating EasyEyes …" : "Starting glossary audit …";
   var html = `<!doctype html>
     <html lang="en">
     <head>
@@ -160,22 +161,33 @@ function showGlossaryActionDialog_(action) {
       </style>
     </head>
     <body>
-      <p><span id="spinner" aria-hidden="true"></span><span id="status" role="status">Loading...</span></p>
+      <p id="progress" role="status"><span id="spinner" aria-hidden="true"></span>${progressLabel}</p>
       <script>
         ${executionTimeoutScript_(action)}
 
+        const progress = document.getElementById('progress');
+
         function showResult(result) {
-          const runner = google.script.run;
-          google.script.host.close();
-          runner.notify(result, ${JSON.stringify(GLOSSARY_MENU_LABELS[action])});
+          progress.hidden = true;
+          // Keep the iframe alive until Sheets has received the result dialog request.
+          google.script.run
+            .withSuccessHandler(() => google.script.host.close())
+            .withFailureHandler(() => {
+              progress.textContent = typeof result === 'string' ? result : result.message;
+              progress.hidden = false;
+            })
+            .notify(result, ${JSON.stringify(GLOSSARY_MENU_LABELS[action])});
         }
 
         withExecutionTimeoutHandler(
           showResult,
           error => showResult(error && error.message || 'The action was interrupted.'),
-          () => openGlossaryTimeoutDialog(error => {
-            showResult('Could not open the timeout dialog: ' + (error.message || String(error)));
-          }),
+          () => {
+            progress.hidden = true;
+            openGlossaryTimeoutDialog(error => {
+              showResult('Could not open the timeout dialog: ' + (error.message || String(error)));
+            });
+          },
         ).runGlossaryMenuAction(${JSON.stringify(action)});
       </script>
     </body>
