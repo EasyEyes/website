@@ -47,7 +47,7 @@ describe("Glossary Apps Script client", () => {
     });
     onOpen();
     expect(menu.addItem.mock.calls).toEqual([
-      ["Update EasyEyes to use current glossary", "showGlossaryUpdateDialog"],
+      ["Update EasyEyes to use current glossary", "showGlossaryUpdateSidebar"],
       ["Run glossary audit", "showGlossaryAuditRequestDialog"],
       ["View glossary audit report", "showGlossaryAuditReport"],
     ]);
@@ -59,11 +59,15 @@ describe("Glossary Apps Script client", () => {
     "runs %s asynchronously and replaces progress with the result",
     (action, label) => {
       const showModalDialog = jest.fn();
+      const showSidebar = jest.fn();
       const script = loadAppsScript({
-        SpreadsheetApp: { getUi: () => ({ showModalDialog }) },
+        SpreadsheetApp: { getUi: () => ({ showModalDialog, showSidebar }) },
         HtmlService: {
           createHtmlOutput: (html) => ({
             html,
+            setTitle() {
+              return this;
+            },
             setWidth() {
               return this;
             },
@@ -73,14 +77,26 @@ describe("Glossary Apps Script client", () => {
           }),
         },
       });
-      script.showGlossaryActionDialog_(action);
-      const [[{ html }]] = showModalDialog.mock.calls;
+      const isUpdate = action === "update";
+      if (isUpdate) script.showGlossaryUpdateSidebar();
+      else script.showGlossaryAuditRequestDialog();
+      const [[{ html }]] = (isUpdate ? showSidebar : showModalDialog).mock
+        .calls;
       expect(html).toContain(label);
       expect(html).not.toContain("Dismiss");
 
       let finishAction;
       let finishNotification;
-      const progress = { hidden: false };
+      const progress = { hidden: isUpdate };
+      const start = isUpdate
+        ? {
+            disabled: false,
+            addEventListener: (_, handler) => {
+              start.click = handler;
+            },
+          }
+        : null;
+      const runAction = jest.fn(() => expect(progress.hidden).toBe(false));
       const close = jest.fn();
       const notify = jest.fn();
       const run = {
@@ -89,6 +105,7 @@ describe("Glossary Apps Script client", () => {
             withFailureHandler: () => ({
               runGlossaryMenuAction: (requestedAction) => {
                 expect(requestedAction).toBe(action);
+                runAction();
                 finishAction = handler;
               },
               notify: (...args) => {
@@ -100,10 +117,20 @@ describe("Glossary Apps Script client", () => {
         },
       };
       vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], {
-        document: { getElementById: () => progress },
+        document: {
+          getElementById: (id) => ({ progress, start, result: {} })[id],
+        },
         google: { script: { run, host: { close } } },
       });
 
+      if (isUpdate) {
+        expect(runAction).not.toHaveBeenCalled();
+        expect(html).toContain('id="progress" role="status" hidden');
+        start.click();
+        expect(start.disabled).toBe(true);
+        start.click();
+      }
+      expect(runAction).toHaveBeenCalledTimes(1);
       expect(progress.hidden).toBe(false);
       finishAction("Job completed.");
       expect(progress.hidden).toBe(true);
@@ -113,7 +140,8 @@ describe("Glossary Apps Script client", () => {
       );
       expect(close).not.toHaveBeenCalled();
       finishNotification();
-      expect(close).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(isUpdate ? 0 : 1);
+      if (isUpdate) expect(start.disabled).toBe(false);
     },
   );
 

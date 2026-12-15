@@ -39,8 +39,9 @@ function executionTimeoutScript_(action) {
         });
     }
 
-    function openGlossaryTimeoutDialog(onFailure) {
+    function openGlossaryTimeoutDialog(onFailure, onSuccess = null) {
       google.script.run
+        .withSuccessHandler(onSuccess)
         .withFailureHandler(onFailure)
         .showGlossaryTimeoutDialog(${JSON.stringify(action)});
     }
@@ -79,7 +80,7 @@ function showGlossaryTimeoutDialog(action) {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu("EasyEyes")
-    .addItem(GLOSSARY_MENU_LABELS.update, "showGlossaryUpdateDialog")
+    .addItem(GLOSSARY_MENU_LABELS.update, "showGlossaryUpdateSidebar")
     .addItem(GLOSSARY_MENU_LABELS.audit, "showGlossaryAuditRequestDialog")
     .addItem(GLOSSARY_MENU_LABELS.report, "showGlossaryAuditReport")
     .addToUi();
@@ -122,8 +123,10 @@ function pushGlossary() {
   notify(runGlossaryUpdate(), GLOSSARY_MENU_LABELS.update);
 }
 
-function showGlossaryUpdateDialog() {
-  showGlossaryActionDialog_("update");
+function showGlossaryUpdateSidebar() {
+  SpreadsheetApp.getUi().showSidebar(
+    createGlossaryActionHtml_("update", true).setTitle("Glossary update"),
+  );
 }
 
 function showGlossaryAuditRequestDialog() {
@@ -137,6 +140,13 @@ function runGlossaryMenuAction(action) {
 }
 
 function showGlossaryActionDialog_(action) {
+  SpreadsheetApp.getUi().showModalDialog(
+    createGlossaryActionHtml_(action, false).setWidth(460).setHeight(100),
+    GLOSSARY_MENU_LABELS[action],
+  );
+}
+
+function createGlossaryActionHtml_(action, sidebar) {
   // Keep an HTML client alive to receive the server execution timeout.
   var progressLabel = action === "update" ? "Updating EasyEyes …" : "Starting glossary audit …";
   var html = `<!doctype html>
@@ -161,41 +171,57 @@ function showGlossaryActionDialog_(action) {
       </style>
     </head>
     <body>
-      <p id="progress" role="status"><span id="spinner" aria-hidden="true"></span>${progressLabel}</p>
+      ${sidebar ? '<button id="start" type="button">Update EasyEyes</button>' : ''}
+      <p id="progress" role="status"${sidebar ? ' hidden' : ''}><span id="spinner" aria-hidden="true"></span>${progressLabel}</p>
+      <p id="result" role="status" hidden></p>
       <script>
         ${executionTimeoutScript_(action)}
 
         const progress = document.getElementById('progress');
+        const start = document.getElementById('start');
+        const resultStatus = document.getElementById('result');
+
+        function finish() {
+          if (start) start.disabled = false;
+          else google.script.host.close();
+        }
 
         function showResult(result) {
           progress.hidden = true;
           // Keep the iframe alive until Sheets has received the result dialog request.
           google.script.run
-            .withSuccessHandler(() => google.script.host.close())
+            .withSuccessHandler(finish)
             .withFailureHandler(() => {
-              progress.textContent = typeof result === 'string' ? result : result.message;
-              progress.hidden = false;
+              resultStatus.textContent = typeof result === 'string' ? result : result.message;
+              resultStatus.hidden = false;
+              if (start) start.disabled = false;
             })
             .notify(result, ${JSON.stringify(GLOSSARY_MENU_LABELS[action])});
         }
 
-        withExecutionTimeoutHandler(
-          showResult,
-          error => showResult(error && error.message || 'The action was interrupted.'),
-          () => {
-            progress.hidden = true;
-            openGlossaryTimeoutDialog(error => {
-              showResult('Could not open the timeout dialog: ' + (error.message || String(error)));
-            });
-          },
-        ).runGlossaryMenuAction(${JSON.stringify(action)});
+        function runAction() {
+          if (start && start.disabled) return;
+          if (start) start.disabled = true;
+          resultStatus.hidden = true;
+          progress.hidden = false;
+          withExecutionTimeoutHandler(
+            showResult,
+            error => showResult(error && error.message || 'The action was interrupted.'),
+            () => {
+              progress.hidden = true;
+              openGlossaryTimeoutDialog(error => {
+                showResult('Could not open the timeout dialog: ' + (error.message || String(error)));
+              }, finish);
+            },
+          ).runGlossaryMenuAction(${JSON.stringify(action)});
+        }
+
+        if (start) start.addEventListener('click', runAction);
+        else runAction();
       </script>
     </body>
     </html>`;
-  SpreadsheetApp.getUi().showModalDialog(
-    HtmlService.createHtmlOutput(html).setWidth(460).setHeight(100),
-    GLOSSARY_MENU_LABELS[action],
-  );
+  return HtmlService.createHtmlOutput(html);
 }
 
 function runGlossaryUpdate(rethrowTimeout) {
