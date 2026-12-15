@@ -350,7 +350,32 @@ function listGlossaryAuditRuns() {
 }
 
 function getGlossaryAuditRun(runId) {
-  return callGlossaryAudit("review", { operation: "get", id: runId });
+  var result = callGlossaryAudit("review", { operation: "get", id: runId });
+  var findings = result.findings;
+  if (!findings) return result;
+
+  findings.obsoleteUnused = [];
+  findings.nonObsoleteUnused = [];
+  if (!findings.unused.length) return result;
+
+  var response = UrlFetchApp.fetch(
+    NETLIFY_FUNCTION_URL + "?v=" + encodeURIComponent(findings.version),
+    { muteHttpExceptions: true },
+  );
+  if (response.getResponseCode() !== 200) {
+    throw new Error("Could not load Glossary " + findings.version + " for this audit report.");
+  }
+  var glossary = JSON.parse(response.getContentText()).glossary;
+  findings.unused.forEach(function (entry) {
+    var definition = glossary[entry.key];
+    if (!Object.hasOwn(glossary, entry.key) || !definition) {
+      throw new Error("Glossary " + findings.version + " is missing parameter " + entry.key + ".");
+    }
+    var group = definition.type === "obsolete" ? findings.obsoleteUnused : findings.nonObsoleteUnused;
+    group.push(entry);
+  });
+  delete findings.unused;
+  return result;
 }
 
 function showGlossaryAuditReport() {
@@ -438,7 +463,7 @@ ${executionTimeoutScript_("report")}
     if (reference.commitUrl) link(row, "Removal commit · " + date(reference.removedAt), reference.commitUrl);
     parent.appendChild(row);
   }
-  function detail(entry, section) {
+  function detail(entry, unreferenced) {
     var node = document.createElement("details"); node.className = "key";
     var summary = document.createElement("summary"); summary.textContent = entry.key; node.appendChild(summary);
     var body = document.createElement("div"); body.className = "references"; node.appendChild(body);
@@ -446,7 +471,7 @@ ${executionTimeoutScript_("report")}
     node.addEventListener("toggle", function () {
       if (!node.open || populated) return;
       populated = true;
-      if (section === "unused") {
+      if (unreferenced) {
         [ ["Source comments", entry.comments || []], ["Historical removals", entry.removals || []] ].forEach(function (group) {
           if (!group[1].length) return;
           var heading = document.createElement("strong"); heading.textContent = group[0]; body.appendChild(heading);
@@ -462,16 +487,24 @@ ${executionTimeoutScript_("report")}
   function render() {
     groups.replaceChildren(); counts.replaceChildren();
     if (!findings) return;
-    [ ["total", "Total"], ["obsoleteUsed", "Obsolete, referenced"], ["unused", "Without detected references"], ["used", "Used"] ].forEach(function (pair) {
+    function addCount(label, total) {
       var node = document.createElement("div"); node.className = "count";
-      node.textContent = pair[1] + ": " + findings.counts[pair[0]]; counts.appendChild(node);
-    });
+      node.textContent = label + ": " + total; counts.appendChild(node);
+    }
+    addCount("Total", findings.counts.total);
     var query = search.value.toLowerCase().trim();
-    [ ["obsoleteUsed", "Obsolete parameters still referenced"], ["unused", "Parameters without detected references"], ["used", "Used parameters"] ].forEach(function (pair) {
+    [
+      ["❌ Referenced obsolete parameters", findings.obsoleteUsed, false],
+      ["✅ Unreferenced obsolete parameters", findings.obsoleteUnused, true],
+      ["❌ Unreferenced non-obsolete parameters", findings.nonObsoleteUnused, true],
+      ["✅ Referenced non-obsolete parameters", findings.used, false]
+    ].forEach(function (group) {
+      var label = group[0], allEntries = group[1], unreferenced = group[2];
+      addCount(label, allEntries.length);
       var section = document.createElement("section");
-      var entries = (findings[pair[0]] || []).filter(function (entry) { return entry.key.toLowerCase().indexOf(query) !== -1; });
-      var heading = document.createElement("h2"); heading.textContent = pair[1] + " (" + entries.length + ")"; section.appendChild(heading);
-      entries.forEach(function (entry) { section.appendChild(detail(entry, pair[0])); });
+      var entries = allEntries.filter(function (entry) { return entry.key.toLowerCase().indexOf(query) !== -1; });
+      var heading = document.createElement("h2"); heading.textContent = label + " (" + entries.length + ")"; section.appendChild(heading);
+      entries.forEach(function (entry) { section.appendChild(detail(entry, unreferenced)); });
       if (!entries.length) { var empty = document.createElement("div"); empty.className = "empty"; empty.textContent = query ? "No matching parameters." : "No parameters in this group."; section.appendChild(empty); }
       groups.appendChild(section);
     });

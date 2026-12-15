@@ -305,12 +305,45 @@ describe("Glossary Apps Script client", () => {
     expect(title).toBe("Glossary audit report");
     expect(html).not.toContain(title);
     expect(html).toContain("Find a parameter");
-    expect(html).toContain("Obsolete parameters still referenced");
-    expect(html).toContain("Parameters without detected references");
-    expect(html).toContain("Used parameters");
+    expect(html).toContain("❌ Referenced obsolete parameters");
+    expect(html).toContain("✅ Unreferenced obsolete parameters");
+    expect(html).toContain("❌ Unreferenced non-obsolete parameters");
+    expect(html).toContain("✅ Referenced non-obsolete parameters");
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
     expect(() => new vm.Script(script)).not.toThrow();
     expect(html).not.toContain("GLOSSARY_SECRET");
+  });
+
+  test("splits saved unreferenced findings using the audited glossary version", () => {
+    const obsolete = { key: "old", comments: [{ path: "old.js" }] };
+    const active = { key: "active", removals: [{ path: "active.js" }] };
+    const fetch = jest
+      .fn()
+      .mockReturnValueOnce(
+        makeResponse(200, {
+          findings: { version: "3.2", unused: [active, obsolete] },
+        }),
+      )
+      .mockReturnValueOnce(
+        makeResponse(200, {
+          glossary: { old: { type: "obsolete" }, active: { type: "boolean" } },
+        }),
+      );
+    const { getGlossaryAuditRun } = loadAppsScript({
+      PropertiesService: {
+        getScriptProperties: () => ({ getProperty: () => "test-secret" }),
+      },
+      UrlFetchApp: { fetch },
+    });
+
+    expect(getGlossaryAuditRun("saved-run").findings).toEqual({
+      version: "3.2",
+      obsoleteUnused: [obsolete],
+      nonObsoleteUnused: [active],
+    });
+    expect(fetch.mock.calls[1][0]).toBe(
+      "https://easyeyes.app/.netlify/functions/glossary?v=3.2",
+    );
   });
 
   test("derives the audit URL from the existing glossary URL", () => {
