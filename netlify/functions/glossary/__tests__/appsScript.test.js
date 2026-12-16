@@ -285,25 +285,35 @@ describe("Glossary Apps Script client", () => {
 
   test("report opens in a modeless dialog with a single title and uses parameter terminology", () => {
     const showModelessDialog = jest.fn();
-    const { showGlossaryAuditReport } = loadAppsScript({
-      SpreadsheetApp: { getUi: () => ({ showModelessDialog }) },
-      HtmlService: {
-        createHtmlOutput: (html) => ({
-          html,
-          setWidth() {
-            return this;
-          },
-          setHeight() {
-            return this;
-          },
-        }),
-      },
-    });
+    const properties = new Map();
+    const { showGlossaryAuditReport, saveGlossaryAuditReportSize } =
+      loadAppsScript({
+        SpreadsheetApp: { getUi: () => ({ showModelessDialog }) },
+        PropertiesService: {
+          getUserProperties: () => ({
+            getProperty: (key) => properties.get(key) ?? null,
+            setProperty: (key, value) => properties.set(key, value),
+          }),
+        },
+        HtmlService: {
+          createHtmlOutput: (html) => ({
+            html,
+            setWidth(width) {
+              this.width = width;
+              return this;
+            },
+            setHeight(height) {
+              this.height = height;
+              return this;
+            },
+          }),
+        },
+      });
     showGlossaryAuditReport();
     expect(showModelessDialog).toHaveBeenCalledTimes(1);
     const [[{ html }, title]] = showModelessDialog.mock.calls;
     expect(title).toBe("Glossary audit report");
-    expect(html).not.toContain(title);
+    expect(html.split("<script>")[0]).not.toContain(title);
     expect(html).toContain("Find a parameter");
     expect(html).toContain("❌ Referenced obsolete parameters");
     expect(html).toContain("✅ Unreferenced obsolete parameters");
@@ -312,6 +322,17 @@ describe("Glossary Apps Script client", () => {
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
     expect(() => new vm.Script(script)).not.toThrow();
     expect(html).not.toContain("GLOSSARY_SECRET");
+    expect(showModelessDialog.mock.calls[0][0]).toMatchObject({
+      width: 1000,
+      height: 700,
+    });
+
+    saveGlossaryAuditReportSize(500, 400);
+    showGlossaryAuditReport();
+    expect(showModelessDialog.mock.calls[1][0]).toMatchObject({
+      width: 500,
+      height: 400,
+    });
   });
 
   test("splits saved unreferenced findings using the audited glossary version", () => {
@@ -344,6 +365,86 @@ describe("Glossary Apps Script client", () => {
     expect(fetch.mock.calls[1][0]).toBe(
       "https://easyeyes.app/.netlify/functions/glossary?v=3.2",
     );
+  });
+
+  test("resizes the report with a captured pointer and with arrow keys", () => {
+    const { buildGlossaryAuditReportHtml } = loadAppsScript();
+    const resizeEvents = {};
+    const handle = {
+      addEventListener: (name, listener) => {
+        resizeEvents[name] = listener;
+      },
+      focus: jest.fn(),
+      setPointerCapture: jest.fn(),
+    };
+    const host = { setWidth: jest.fn(), setHeight: jest.fn() };
+    const saveGlossaryAuditReportSize = jest.fn();
+    let finishSave;
+    let frame;
+    const script = buildGlossaryAuditReportHtml().match(
+      /<script>([\s\S]*?)<\/script>/,
+    )[1];
+    vm.runInNewContext(script, {
+      document: {
+        getElementById: (id) =>
+          id === "resize-report" ? handle : { addEventListener: jest.fn() },
+      },
+      window: {
+        innerWidth: 1000,
+        innerHeight: 700,
+        addEventListener: jest.fn(),
+      },
+      screen: { availWidth: 1600, availHeight: 900 },
+      clearTimeout: jest.fn(),
+      requestAnimationFrame: (callback) => {
+        frame = callback;
+        return 1;
+      },
+      cancelAnimationFrame: jest.fn(),
+      google: {
+        script: {
+          host,
+          run: {
+            withSuccessHandler: (callback) => ({
+              withFailureHandler: () => ({
+                listGlossaryAuditRuns: jest.fn(),
+                saveGlossaryAuditReportSize: (...args) => {
+                  finishSave = callback;
+                  saveGlossaryAuditReportSize(...args);
+                },
+              }),
+            }),
+          },
+        },
+      },
+    });
+
+    resizeEvents.pointerdown({
+      button: 0,
+      pointerId: 1,
+      screenX: 1200,
+      screenY: 800,
+    });
+    expect(handle.setPointerCapture).toHaveBeenCalledWith(1);
+    resizeEvents.pointermove({ pointerId: 1, screenX: 700, screenY: 600 });
+    frame();
+    expect(host.setWidth).toHaveBeenLastCalledWith(500);
+    expect(host.setHeight).toHaveBeenLastCalledWith(500);
+    expect(saveGlossaryAuditReportSize).not.toHaveBeenCalled();
+
+    resizeEvents.pointerup({ pointerId: 1, screenX: 200, screenY: 200 });
+    resizeEvents.lostpointercapture();
+    expect(host.setWidth).toHaveBeenLastCalledWith(280);
+    expect(host.setHeight).toHaveBeenLastCalledWith(220);
+    expect(saveGlossaryAuditReportSize).toHaveBeenCalledWith(280, 220);
+
+    const preventDefault = jest.fn();
+    resizeEvents.keydown({ key: "ArrowRight", preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(host.setWidth).toHaveBeenLastCalledWith(1032);
+    expect(saveGlossaryAuditReportSize).toHaveBeenCalledTimes(1);
+    finishSave();
+    expect(saveGlossaryAuditReportSize).toHaveBeenLastCalledWith(1032, 700);
   });
 
   test("derives the audit URL from the existing glossary URL", () => {

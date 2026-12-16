@@ -378,11 +378,35 @@ function getGlossaryAuditRun(runId) {
   return result;
 }
 
+var GLOSSARY_REPORT_SIZE_KEY = "glossaryAuditReportSize";
+var GLOSSARY_REPORT_MIN_WIDTH = 280;
+var GLOSSARY_REPORT_MIN_HEIGHT = 220;
+
+function isGlossaryReportSize_(width, height) {
+  return Number.isSafeInteger(width) && width >= GLOSSARY_REPORT_MIN_WIDTH &&
+    Number.isSafeInteger(height) && height >= GLOSSARY_REPORT_MIN_HEIGHT;
+}
+
+function saveGlossaryAuditReportSize(width, height) {
+  if (!isGlossaryReportSize_(width, height)) throw new Error("Invalid audit report size.");
+  PropertiesService.getUserProperties().setProperty(
+    GLOSSARY_REPORT_SIZE_KEY,
+    JSON.stringify({ width: width, height: height }),
+  );
+}
+
 function showGlossaryAuditReport() {
+  var size;
+  try {
+    size = JSON.parse(PropertiesService.getUserProperties().getProperty(GLOSSARY_REPORT_SIZE_KEY));
+  } catch (error) {
+    console.warn("Could not read the saved Glossary audit report size.", error);
+  }
+  var useSavedSize = size && isGlossaryReportSize_(size.width, size.height);
   SpreadsheetApp.getUi().showModelessDialog(
     HtmlService.createHtmlOutput(buildGlossaryAuditReportHtml())
-      .setWidth(1000)
-      .setHeight(700),
+      .setWidth(useSavedSize ? size.width : 1000)
+      .setHeight(useSavedSize ? size.height : 700),
     "Glossary audit report",
   );
 }
@@ -397,11 +421,11 @@ function buildGlossaryAuditReportHtml() {
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; color: #172b4d; background: #f5f7fb; font: 14px/1.5 Arial, sans-serif; }
-    main { padding: 24px; }
+    main { padding: 24px 24px 56px; }
     h2 { margin: 0; font-size: 18px; }
     p { margin: 6px 0 16px; }
     .toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 20px 0 12px; }
-    .control { flex: 1; min-width: 200px; }
+    .control { flex: 1; min-width: min(200px, 100%); }
     label { display: block; font-weight: 600; margin-bottom: 5px; }
     input, select, button { font: inherit; border: 1px solid #a9b7cb; border-radius: 6px; padding: 8px 10px; }
     input, select { width: 100%; background: white; }
@@ -420,6 +444,10 @@ function buildGlossaryAuditReportHtml() {
     .source { color: #405571; }
     a { color: #1758a0; margin-right: 8px; }
     .empty { color: #405571; margin-top: 12px; }
+    #resize-report {
+      position: fixed; right: 8px; bottom: 8px; cursor: nwse-resize;
+      touch-action: none; user-select: none;
+    }
   </style>
 </head>
 <body>
@@ -434,6 +462,7 @@ function buildGlossaryAuditReportHtml() {
   <div id="counts" class="counts" aria-label="Parameter counts"></div>
   <div id="groups"></div>
 </main>
+<button id="resize-report" type="button" aria-label="Resize report. Drag or use the arrow keys." title="Drag or use the arrow keys to resize">Resize ↘</button>
 <script>
 ${executionTimeoutScript_("report")}
 (function () {
@@ -443,6 +472,70 @@ ${executionTimeoutScript_("report")}
   var status = document.getElementById("status");
   var groups = document.getElementById("groups");
   var counts = document.getElementById("counts");
+  var resizeHandle = document.getElementById("resize-report");
+  var resizeDrag = null;
+  var resizeFrame = null;
+  var pendingSize = null;
+  var savingSize = false;
+  var arrowOffsets = { ArrowLeft: [-32, 0], ArrowRight: [32, 0], ArrowUp: [0, -32], ArrowDown: [0, 32] };
+  function savePendingSize() {
+    if (savingSize || !pendingSize) return;
+    var size = pendingSize;
+    pendingSize = null;
+    savingSize = true;
+    function finished() {
+      savingSize = false;
+      savePendingSize();
+    }
+    google.script.run.withSuccessHandler(finished).withFailureHandler(function (error) {
+      console.warn("Could not save the Glossary audit report size.", error);
+      finished();
+    }).saveGlossaryAuditReportSize(size.width, size.height);
+  }
+  function resizeReport(width, height, remember) {
+    width = Math.round(Math.max(${GLOSSARY_REPORT_MIN_WIDTH}, Math.min(screen.availWidth, width)));
+    height = Math.round(Math.max(${GLOSSARY_REPORT_MIN_HEIGHT}, Math.min(screen.availHeight, height)));
+    google.script.host.setWidth(width);
+    google.script.host.setHeight(height);
+    if (remember) {
+      pendingSize = { width: width, height: height };
+      savePendingSize();
+    }
+  }
+  resizeHandle.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0 || resizeDrag) return;
+    resizeHandle.focus();
+    resizeHandle.setPointerCapture(event.pointerId);
+    // Screen coordinates stay stable if Sheets moves the dialog during resize.
+    resizeDrag = {
+      id: event.pointerId, x: event.screenX, y: event.screenY,
+      width: window.innerWidth, height: window.innerHeight
+    };
+  });
+  function scheduleResize(event, remember) {
+    if (!resizeDrag || event.pointerId !== resizeDrag.id) return;
+    var width = resizeDrag.width + event.screenX - resizeDrag.x;
+    var height = resizeDrag.height + event.screenY - resizeDrag.y;
+    if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+    if (remember) {
+      resizeFrame = null;
+      resizeReport(width, height, true);
+      return;
+    }
+    resizeFrame = requestAnimationFrame(function () {
+      resizeFrame = null;
+      resizeReport(width, height);
+    });
+  }
+  resizeHandle.addEventListener("pointermove", function (event) { scheduleResize(event, false); });
+  resizeHandle.addEventListener("pointerup", function (event) { scheduleResize(event, true); });
+  resizeHandle.addEventListener("lostpointercapture", function () { resizeDrag = null; });
+  resizeHandle.addEventListener("keydown", function (event) {
+    var offset = arrowOffsets[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    resizeReport(window.innerWidth + offset[0], window.innerHeight + offset[1], true);
+  });
   var findings = null;
   var requestNumber = 0;
   var timer = null;
