@@ -5,6 +5,8 @@ import {
   DEFAULT_MODEL,
   effortSetting,
   MAX_MAX_TOKENS,
+  MODEL_ERROR_STATUS,
+  MODEL_TIMEOUT_STATUS,
   parseRequest,
 } from "../index";
 
@@ -298,8 +300,60 @@ describe("studio-assistant Netlify function", () => {
       verifyPavloviaToken: tokenAccepted,
     });
     const response = await handler(event());
-    expect(response.statusCode).toBe(502);
+    expect(response.statusCode).toBe(MODEL_ERROR_STATUS);
     expect(JSON.parse(response.body).error).toBe("Model error: tools[0] bad");
+  });
+
+  it("says so when the model's answer is not a message", async () => {
+    const fetchImpl = jest.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          text: async () => "<html>not json</html>",
+        }) as unknown as Response,
+    );
+    const handler = createAssistantHandler({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      apiKey: () => API_KEY,
+      verifyPavloviaToken: tokenAccepted,
+    });
+    const response = await handler(event());
+    expect(response.statusCode).toBe(MODEL_ERROR_STATUS);
+    expect(JSON.parse(response.body).error).toBe(
+      "The model returned an unexpected response",
+    );
+  });
+
+  it("says so when the model takes longer than the limit", async () => {
+    // Never answers; rejects the way fetch does when its signal aborts.
+    const fetchImpl = jest.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+          );
+        }),
+    );
+    const handler = createAssistantHandler({
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      apiKey: () => API_KEY,
+      verifyPavloviaToken: tokenAccepted,
+      upstreamTimeoutMs: 5,
+    });
+    const response = await handler(event());
+    expect(response.statusCode).toBe(MODEL_TIMEOUT_STATUS);
+    expect(JSON.parse(response.body).error).toMatch(/took too long/);
+  });
+
+  // Cloudflare, in front of the site, replaces the body of an origin 502 or
+  // 504 with its own page, so an error sent with either never reaches the
+  // Studio. Every failure must use a status that keeps its JSON body.
+  it("never answers a failed model call with 502 or 504", () => {
+    for (const status of [MODEL_ERROR_STATUS, MODEL_TIMEOUT_STATUS]) {
+      expect(status).toBeGreaterThanOrEqual(500);
+      expect([502, 504]).not.toContain(status);
+    }
   });
 
   it("maps upstream rate limits and key rejections", async () => {

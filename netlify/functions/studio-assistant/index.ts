@@ -102,6 +102,16 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const ANTHROPIC_BETAS = "server-side-fallback-2026-07-01";
 const PAVLOVIA_GITLAB_USER_ENDPOINT = "https://gitlab.pavlovia.org/api/v4/user";
 
+/**
+ * Statuses for a model call that failed. Never 502 or 504: easyeyes.app is
+ * served through Cloudflare, which answers an origin 502 or 504 with its own
+ * error page, so the JSON `error` written here would not reach the Studio —
+ * the scientist would see a bare "The assistant service answered 502"
+ * instead of what went wrong. 500 and 503 arrive with their body intact.
+ */
+export const MODEL_ERROR_STATUS = 500;
+export const MODEL_TIMEOUT_STATUS = 503;
+
 /** Netlify's synchronous limit is 60 s; leave room to answer. */
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 55_000;
 const TOKEN_CHECK_TIMEOUT_MS = 5_000;
@@ -492,7 +502,7 @@ export const createAssistantHandler = (
             origin,
           );
         return jsonResponse(
-          502,
+          MODEL_ERROR_STATUS,
           {
             error: upstreamMessage
               ? `Model error: ${upstreamMessage.slice(0, 500)}`
@@ -503,7 +513,7 @@ export const createAssistantHandler = (
       }
       if (!body || !Array.isArray(body.content))
         return jsonResponse(
-          502,
+          MODEL_ERROR_STATUS,
           { error: "The model returned an unexpected response" },
           origin,
         );
@@ -520,7 +530,7 @@ export const createAssistantHandler = (
     } catch (error) {
       const aborted = (error as { name?: string })?.name === "AbortError";
       return jsonResponse(
-        aborted ? 504 : 503,
+        aborted ? MODEL_TIMEOUT_STATUS : 503,
         {
           error: aborted
             ? "The model took too long to answer (over 55 s). Ask again, or ask for the change in smaller pieces."
