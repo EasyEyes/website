@@ -31980,31 +31980,28 @@ EOD`
     gg = (e) => {
       let r = e.participants,
         t = e.prolificSubmissions || r.total,
-        a = e.attempts.filter((s) => s.easyEyesAttempt).length,
-        n = Math.max(0, t - r.attempted),
-        i = Math.max(0, r.attempted - r.compatible);
+        a = Math.max(0, t - r.attempted),
+        n = Math.max(0, r.attempted - r.compatible);
       pt("participantCards").innerHTML = `
     <div class="panel metric submissions">
       <strong>${t}</strong>
       <span>Submissions</span>
-      <small>Total number of participants recruited</small>
+      <small>Total participants from Prolific</small>
     </div>
     <div class="panel metric attempts">
       <strong>${r.attempted}</strong>
       <span>Participants with saved data</span>
-      <small>${a} saved attempts \xB7 ${n} participants without saved data</small>
+      <small>${a} participants with no saved EasyEyes data</small>
     </div>
     <div class="panel metric compatible">
       <strong>${r.compatible}</strong>
       <span>Device-compatible participants</span>
-      <small>${i} participants without a compatible attempt</small>
+      <small>${n} eliminated by incompatibility</small>
     </div>
     <div class="panel metric completed">
       <strong>${r.completed}</strong>
       <span>Completed participants</span>
-      <small>${
-        r.compatible - r.completed
-      } compatible participants, not completed</small>
+      <small>${r.compatible - r.completed} did not complete</small>
     </div>`;
     },
     vg = (e) => {
