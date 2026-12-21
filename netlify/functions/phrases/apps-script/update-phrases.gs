@@ -308,49 +308,48 @@ function showPhrasesAuditHistory() {
 function buildPhrasesAuditHistoryHtml() {
   return `
     <!doctype html>
-    <html>
+    <html lang="en">
       <head>
         <meta charset="utf-8">
         <base target="_blank">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
           * { box-sizing: border-box; }
+          body { margin: 0; color: #172b4d; background: #f5f7fb; font: 14px/1.5 Arial, sans-serif; }
           html, body { height: 100%; }
-          body { margin: 0; color: #202124; background: #fff; font: 14px/1.45 Arial, sans-serif; }
-          .audit-history { height: 100%; overflow: auto; padding: 20px 20px 52px; }
+          .audit-history { height: 100%; overflow: auto; padding: 24px 24px 56px; }
+          h2 { margin: 0; font-size: 18px; }
+          p { margin: 6px 0 16px; }
+          .toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 20px 0 12px; }
+          .control { flex: 1 1 0; min-width: min(200px, 100%); }
+          label { display: block; font-weight: 600; margin-bottom: 5px; }
+          input, select, button { font: inherit; border: 1px solid #a9b7cb; border-radius: 6px; padding: 8px 10px; }
+          input, select { width: 100%; background: white; }
+          button { cursor: pointer; background: white; color: #172b4d; }
+          :focus-visible { outline: 3px solid #2375c9; outline-offset: 2px; }
+          #status { margin: 12px 0; min-height: 22px; }
+          .error { color: #a12622; }
+          .summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+          .count { border: 1px solid #d6deeb; border-radius: 6px; background: white; padding: 8px 12px; }
+          .group { margin: 16px 0; padding: 16px; border: 1px solid #d6deeb; border-radius: 8px; background: white; }
+          .group-header { display: flex; gap: 8px; align-items: baseline; }
+          .group-number { color: #405571; font-size: 13px; }
+          .finding { border-top: 1px solid #e1e6ef; padding: 10px 0; }
+          .finding summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+          .finding-detail { padding: 10px 0 0 20px; }
+          .finding-detail p { margin: 8px 0; overflow-wrap: anywhere; }
+          a { color: #1758a0; }
+          .muted { color: #405571; font-weight: 400; }
           #resize-report {
             position: fixed; right: 8px; bottom: 8px; cursor: nwse-resize;
             touch-action: none; user-select: none;
           }
-          h1 { margin: 0 0 4px; font-size: 20px; }
-          h2 { margin: 0; font-size: 16px; }
-          p { margin: 4px 0 0; color: #5f6368; }
-          .toolbar { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
-          .control { display: grid; gap: 4px; flex: 1 1 250px; }
-          .control label { font-weight: 600; }
-          select, input { width: 100%; border: 1px solid #dadce0; border-radius: 4px; padding: 8px; font: inherit; background: #fff; }
-          :focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
-          #status { min-height: 22px; margin: 8px 0; }
-          #status.error { color: #b3261e; }
-          .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-          .count { padding: 6px 10px; border: 1px solid #dadce0; border-radius: 4px; background: #f8f9fa; }
-          .group { border-top: 1px solid #dadce0; padding: 16px 0; }
-          .group-header { display: flex; gap: 8px; align-items: baseline; }
-          .group-number { color: #5f6368; font-size: 13px; }
-          .findings { display: grid; gap: 8px; margin-top: 12px; }
-          .finding { border: 1px solid #dadce0; border-radius: 6px; padding: 10px 12px; }
-          .finding summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
-          .finding summary a { color: #1967d2; text-decoration: underline; }
-          .finding-detail { padding: 8px 0 0 16px; }
-          .finding-detail p { margin: 4px 0; }
-          .finding-detail a { color: #1967d2; overflow-wrap: anywhere; }
-          .muted { color: #5f6368; font-weight: 400; }
           .warning { padding: 10px 12px; border: 1px solid #f9ab00; background: #fef7e0; border-radius: 4px; }
           .hidden { display: none; }
         </style>
       </head>
       <body>
         <main class="audit-history">
-          <h1>International Phrases audit history</h1>
           <p>Review stored audit findings. Source links open the exact GitHub revision used by the audit.</p>
           <p>Click a key to open its current Sheet cell. Keys absent from the Sheet have no cell link.</p>
           <div class="toolbar">

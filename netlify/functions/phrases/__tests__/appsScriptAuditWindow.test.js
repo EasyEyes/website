@@ -496,3 +496,23 @@ test("resizes audit history without resetting the report and restores the latest
     h.current.dom.window.close();
   }
 });
+
+test("audit history uses the host title, Glossary cards and a styled resize button", () => {
+  const h = harness("history");
+  try {
+    const { document, dom } = h.current;
+    const style = (selector) =>
+      dom.window.getComputedStyle(document.querySelector(selector));
+    expect(document.body.textContent).not.toContain(
+      "International Phrases audit history",
+    );
+    expect(style("body").backgroundColor).toBe("rgb(245, 247, 251)");
+    expect(style(".group").backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(style(".group").borderRadius).toBe("8px");
+    expect(style("#resize-report").padding).toBe("8px 10px");
+    expect(style("#resize-report").borderRadius).toBe("6px");
+    expect(style("#resize-report").cursor).toBe("nwse-resize");
+  } finally {
+    h.current.dom.window.close();
+  }
+});
