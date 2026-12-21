@@ -272,11 +272,35 @@ function getPhrasesAuditRun(runId) {
   return result;
 }
 
+var PHRASES_REPORT_SIZE_KEY = "phrasesAuditReportSize";
+var PHRASES_REPORT_MIN_WIDTH = 280;
+var PHRASES_REPORT_MIN_HEIGHT = 220;
+
+function isPhrasesReportSize_(width, height) {
+  return Number.isSafeInteger(width) && width >= PHRASES_REPORT_MIN_WIDTH &&
+    Number.isSafeInteger(height) && height >= PHRASES_REPORT_MIN_HEIGHT;
+}
+
+function savePhrasesAuditReportSize(width, height) {
+  if (!isPhrasesReportSize_(width, height)) throw new Error("Invalid audit report size.");
+  PropertiesService.getUserProperties().setProperty(
+    PHRASES_REPORT_SIZE_KEY,
+    JSON.stringify({ width: width, height: height }),
+  );
+}
+
 function showPhrasesAuditHistory() {
-  SpreadsheetApp.getUi().showModalDialog(
+  var size;
+  try {
+    size = JSON.parse(PropertiesService.getUserProperties().getProperty(PHRASES_REPORT_SIZE_KEY));
+  } catch (error) {
+    console.warn("Could not read the saved Phrases audit report size.", error);
+  }
+  var useSavedSize = size && isPhrasesReportSize_(size.width, size.height);
+  SpreadsheetApp.getUi().showModelessDialog(
     HtmlService.createHtmlOutput(buildPhrasesAuditHistoryHtml())
-      .setWidth(1000)
-      .setHeight(700),
+      .setWidth(useSavedSize ? size.width : 1000)
+      .setHeight(useSavedSize ? size.height : 700),
     "International Phrases audit history",
   );
 }
@@ -284,45 +308,48 @@ function showPhrasesAuditHistory() {
 function buildPhrasesAuditHistoryHtml() {
   return `
     <!doctype html>
-    <html>
+    <html lang="en">
       <head>
         <meta charset="utf-8">
         <base target="_blank">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
           * { box-sizing: border-box; }
+          body { margin: 0; color: #172b4d; background: #f5f7fb; font: 14px/1.5 Arial, sans-serif; }
           html, body { height: 100%; }
-          body { margin: 0; color: #202124; background: #fff; font: 14px/1.45 Arial, sans-serif; }
-          .audit-history { height: 100%; overflow: auto; padding: 20px; }
-          h1 { margin: 0 0 4px; font-size: 20px; }
-          h2 { margin: 0; font-size: 16px; }
-          p { margin: 4px 0 0; color: #5f6368; }
-          .toolbar { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
-          .control { display: grid; gap: 4px; flex: 1 1 250px; }
-          .control label { font-weight: 600; }
-          select, input { width: 100%; border: 1px solid #dadce0; border-radius: 4px; padding: 8px; font: inherit; background: #fff; }
-          :focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
-          #status { min-height: 22px; margin: 8px 0; }
-          #status.error { color: #b3261e; }
-          .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
-          .count { padding: 6px 10px; border: 1px solid #dadce0; border-radius: 4px; background: #f8f9fa; }
-          .group { border-top: 1px solid #dadce0; padding: 16px 0; }
+          .audit-history { height: 100%; overflow: auto; padding: 24px 24px 56px; }
+          h2 { margin: 0; font-size: 18px; }
+          p { margin: 6px 0 16px; }
+          .toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 20px 0 12px; }
+          .control { flex: 1 1 0; min-width: min(200px, 100%); }
+          label { display: block; font-weight: 600; margin-bottom: 5px; }
+          input, select, button { font: inherit; border: 1px solid #a9b7cb; border-radius: 6px; padding: 8px 10px; }
+          input, select { width: 100%; background: white; }
+          button { cursor: pointer; background: white; color: #172b4d; }
+          :focus-visible { outline: 3px solid #2375c9; outline-offset: 2px; }
+          #status { margin: 12px 0; min-height: 22px; }
+          .error { color: #a12622; }
+          .summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+          .count { border: 1px solid #d6deeb; border-radius: 6px; background: white; padding: 8px 12px; }
+          .group { margin: 16px 0; padding: 16px; border: 1px solid #d6deeb; border-radius: 8px; background: white; }
           .group-header { display: flex; gap: 8px; align-items: baseline; }
-          .group-number { color: #5f6368; font-size: 13px; }
-          .findings { display: grid; gap: 8px; margin-top: 12px; }
-          .finding { border: 1px solid #dadce0; border-radius: 6px; padding: 10px 12px; }
+          .group-number { color: #405571; font-size: 13px; }
+          .finding { border-top: 1px solid #e1e6ef; padding: 10px 0; }
           .finding summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
-          .finding summary a { color: #1967d2; text-decoration: underline; }
-          .finding-detail { padding: 8px 0 0 16px; }
-          .finding-detail p { margin: 4px 0; }
-          .finding-detail a { color: #1967d2; overflow-wrap: anywhere; }
-          .muted { color: #5f6368; font-weight: 400; }
+          .finding-detail { padding: 10px 0 0 20px; }
+          .finding-detail p { margin: 8px 0; overflow-wrap: anywhere; }
+          a { color: #1758a0; }
+          .muted { color: #405571; font-weight: 400; }
+          #resize-report {
+            position: fixed; right: 8px; bottom: 8px; cursor: nwse-resize;
+            touch-action: none; user-select: none;
+          }
           .warning { padding: 10px 12px; border: 1px solid #f9ab00; background: #fef7e0; border-radius: 4px; }
           .hidden { display: none; }
         </style>
       </head>
       <body>
         <main class="audit-history">
-          <h1>International Phrases audit history</h1>
           <p>Review stored audit findings. Source links open the exact GitHub revision used by the audit.</p>
           <p>Click a key to open its current Sheet cell. Keys absent from the Sheet have no cell link.</p>
           <div class="toolbar">
@@ -351,7 +378,73 @@ function buildPhrasesAuditHistoryHtml() {
             <section class="group"><h2>Used keys</h2><p id="used-summary"></p></section>
           </div>
         </main>
+        <button id="resize-report" type="button" aria-label="Resize report. Drag or use the arrow keys." title="Drag or use the arrow keys to resize">Resize ↘</button>
         <script>
+          var resizeHandle = document.getElementById("resize-report");
+          var resizeDrag = null;
+          var resizeFrame = null;
+          var pendingSize = null;
+          var savingSize = false;
+          var arrowOffsets = { ArrowLeft: [-32, 0], ArrowRight: [32, 0], ArrowUp: [0, -32], ArrowDown: [0, 32] };
+          function savePendingSize() {
+            if (savingSize || !pendingSize) return;
+            var size = pendingSize;
+            pendingSize = null;
+            savingSize = true;
+            function finished() {
+              savingSize = false;
+              savePendingSize();
+            }
+            google.script.run.withSuccessHandler(finished).withFailureHandler(function (error) {
+              console.warn("Could not save the Phrases audit report size.", error);
+              finished();
+            }).savePhrasesAuditReportSize(size.width, size.height);
+          }
+          function resizeReport(width, height, remember) {
+            width = Math.round(Math.max(${PHRASES_REPORT_MIN_WIDTH}, Math.min(screen.availWidth, width)));
+            height = Math.round(Math.max(${PHRASES_REPORT_MIN_HEIGHT}, Math.min(screen.availHeight, height)));
+            google.script.host.setWidth(width);
+            google.script.host.setHeight(height);
+            if (remember) {
+              pendingSize = { width: width, height: height };
+              savePendingSize();
+            }
+          }
+          resizeHandle.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0 || resizeDrag) return;
+            resizeHandle.focus();
+            resizeHandle.setPointerCapture(event.pointerId);
+            // Screen coordinates stay stable if Sheets moves the dialog during resize.
+            resizeDrag = {
+              id: event.pointerId, x: event.screenX, y: event.screenY,
+              width: window.innerWidth, height: window.innerHeight
+            };
+          });
+          function scheduleResize(event, remember) {
+            if (!resizeDrag || event.pointerId !== resizeDrag.id) return;
+            var width = resizeDrag.width + event.screenX - resizeDrag.x;
+            var height = resizeDrag.height + event.screenY - resizeDrag.y;
+            if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+            if (remember) {
+              resizeFrame = null;
+              resizeReport(width, height, true);
+              return;
+            }
+            resizeFrame = requestAnimationFrame(function () {
+              resizeFrame = null;
+              resizeReport(width, height);
+            });
+          }
+          resizeHandle.addEventListener("pointermove", function (event) { scheduleResize(event, false); });
+          resizeHandle.addEventListener("pointerup", function (event) { scheduleResize(event, true); });
+          resizeHandle.addEventListener("lostpointercapture", function () { resizeDrag = null; });
+          resizeHandle.addEventListener("keydown", function (event) {
+            var offset = arrowOffsets[event.key];
+            if (!offset) return;
+            event.preventDefault();
+            resizeReport(window.innerWidth + offset[0], window.innerHeight + offset[1], true);
+          });
+
           var selectedReport = null;
           var activeRunRequest = 0;
           var statusElement = document.getElementById("status");
