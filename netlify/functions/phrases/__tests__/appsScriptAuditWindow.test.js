@@ -154,6 +154,7 @@ function harness(kind, { deferInitialList = false } = {}) {
       return current;
     },
     opened,
+    context,
     reportReads,
     selections,
     focus,
@@ -429,6 +430,68 @@ test("export library failure allows retry and exports the snapshot selected at c
           .findIndex((row) => row[0] === "Category"),
       }),
     ).toHaveLength(1);
+  } finally {
+    h.current.dom.window.close();
+  }
+});
+
+test("resizes audit history without resetting the report and restores the latest size", () => {
+  const h = harness("history");
+  const properties = new Map();
+  h.context.PropertiesService = {
+    getUserProperties: () => ({
+      getProperty: (key) => properties.get(key) ?? null,
+      setProperty: (key, value) => properties.set(key, value),
+    }),
+  };
+  try {
+    h.context.showPhrasesAuditHistory();
+    expect(h.opened[0]).toEqual({ width: 1000, height: 700 });
+    const { document, dom } = h.current;
+    const { window } = dom;
+    const handle = document.getElementById("resize-report");
+    const search = document.getElementById("key-search");
+    search.value = "EE_target";
+    const reads = h.reportReads.length;
+    Object.assign(window, { innerWidth: 1000, innerHeight: 700 });
+    Object.defineProperties(window.screen, {
+      availWidth: { value: 1200 },
+      availHeight: { value: 900 },
+    });
+    const { host, run } = window.google.script;
+    host.setWidth = (width) => (window.innerWidth = width);
+    host.setHeight = (height) => (window.innerHeight = height);
+    const saves = [];
+    run.savePhrasesAuditReportSize = function (width, height) {
+      const done = this.success;
+      saves.push(() => {
+        h.context.savePhrasesAuditReportSize(width, height);
+        done();
+      });
+    };
+    handle.setPointerCapture = jest.fn();
+    const pointer = (type, screenX, screenY) =>
+      handle.dispatchEvent(new window.MouseEvent(type, { screenX, screenY }));
+    let frame;
+    window.requestAnimationFrame = (callback) => (frame = callback);
+    pointer("pointerdown", 900, 650);
+    pointer("pointermove", 1500, 1200);
+    frame();
+    expect([window.innerWidth, window.innerHeight]).toEqual([1200, 900]);
+    expect(saves).toHaveLength(0);
+    pointer("pointerup", 50, 50);
+    expect([window.innerWidth, window.innerHeight]).toEqual([280, 220]);
+    for (const key of ["ArrowRight", "ArrowDown"]) {
+      handle.dispatchEvent(new window.KeyboardEvent("keydown", { key }));
+    }
+    expect(search.value).toBe("EE_target");
+    expect(document.getElementById("run-select").value).toBe("saved");
+    expect(h.reportReads).toHaveLength(reads);
+    expect(saves).toHaveLength(1);
+    saves.shift()();
+    saves.shift()();
+    h.context.showPhrasesAuditHistory();
+    expect(h.opened[1]).toEqual({ width: 312, height: 252 });
   } finally {
     h.current.dom.window.close();
   }

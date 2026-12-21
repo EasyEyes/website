@@ -272,11 +272,35 @@ function getPhrasesAuditRun(runId) {
   return result;
 }
 
+var PHRASES_REPORT_SIZE_KEY = "phrasesAuditReportSize";
+var PHRASES_REPORT_MIN_WIDTH = 280;
+var PHRASES_REPORT_MIN_HEIGHT = 220;
+
+function isPhrasesReportSize_(width, height) {
+  return Number.isSafeInteger(width) && width >= PHRASES_REPORT_MIN_WIDTH &&
+    Number.isSafeInteger(height) && height >= PHRASES_REPORT_MIN_HEIGHT;
+}
+
+function savePhrasesAuditReportSize(width, height) {
+  if (!isPhrasesReportSize_(width, height)) throw new Error("Invalid audit report size.");
+  PropertiesService.getUserProperties().setProperty(
+    PHRASES_REPORT_SIZE_KEY,
+    JSON.stringify({ width: width, height: height }),
+  );
+}
+
 function showPhrasesAuditHistory() {
-  SpreadsheetApp.getUi().showModalDialog(
+  var size;
+  try {
+    size = JSON.parse(PropertiesService.getUserProperties().getProperty(PHRASES_REPORT_SIZE_KEY));
+  } catch (error) {
+    console.warn("Could not read the saved Phrases audit report size.", error);
+  }
+  var useSavedSize = size && isPhrasesReportSize_(size.width, size.height);
+  SpreadsheetApp.getUi().showModelessDialog(
     HtmlService.createHtmlOutput(buildPhrasesAuditHistoryHtml())
-      .setWidth(1000)
-      .setHeight(700),
+      .setWidth(useSavedSize ? size.width : 1000)
+      .setHeight(useSavedSize ? size.height : 700),
     "International Phrases audit history",
   );
 }
@@ -292,7 +316,11 @@ function buildPhrasesAuditHistoryHtml() {
           * { box-sizing: border-box; }
           html, body { height: 100%; }
           body { margin: 0; color: #202124; background: #fff; font: 14px/1.45 Arial, sans-serif; }
-          .audit-history { height: 100%; overflow: auto; padding: 20px; }
+          .audit-history { height: 100%; overflow: auto; padding: 20px 20px 52px; }
+          #resize-report {
+            position: fixed; right: 8px; bottom: 8px; cursor: nwse-resize;
+            touch-action: none; user-select: none;
+          }
           h1 { margin: 0 0 4px; font-size: 20px; }
           h2 { margin: 0; font-size: 16px; }
           p { margin: 4px 0 0; color: #5f6368; }
@@ -351,7 +379,73 @@ function buildPhrasesAuditHistoryHtml() {
             <section class="group"><h2>Used keys</h2><p id="used-summary"></p></section>
           </div>
         </main>
+        <button id="resize-report" type="button" aria-label="Resize report. Drag or use the arrow keys." title="Drag or use the arrow keys to resize">Resize ↘</button>
         <script>
+          var resizeHandle = document.getElementById("resize-report");
+          var resizeDrag = null;
+          var resizeFrame = null;
+          var pendingSize = null;
+          var savingSize = false;
+          var arrowOffsets = { ArrowLeft: [-32, 0], ArrowRight: [32, 0], ArrowUp: [0, -32], ArrowDown: [0, 32] };
+          function savePendingSize() {
+            if (savingSize || !pendingSize) return;
+            var size = pendingSize;
+            pendingSize = null;
+            savingSize = true;
+            function finished() {
+              savingSize = false;
+              savePendingSize();
+            }
+            google.script.run.withSuccessHandler(finished).withFailureHandler(function (error) {
+              console.warn("Could not save the Phrases audit report size.", error);
+              finished();
+            }).savePhrasesAuditReportSize(size.width, size.height);
+          }
+          function resizeReport(width, height, remember) {
+            width = Math.round(Math.max(${PHRASES_REPORT_MIN_WIDTH}, Math.min(screen.availWidth, width)));
+            height = Math.round(Math.max(${PHRASES_REPORT_MIN_HEIGHT}, Math.min(screen.availHeight, height)));
+            google.script.host.setWidth(width);
+            google.script.host.setHeight(height);
+            if (remember) {
+              pendingSize = { width: width, height: height };
+              savePendingSize();
+            }
+          }
+          resizeHandle.addEventListener("pointerdown", function (event) {
+            if (event.button !== 0 || resizeDrag) return;
+            resizeHandle.focus();
+            resizeHandle.setPointerCapture(event.pointerId);
+            // Screen coordinates stay stable if Sheets moves the dialog during resize.
+            resizeDrag = {
+              id: event.pointerId, x: event.screenX, y: event.screenY,
+              width: window.innerWidth, height: window.innerHeight
+            };
+          });
+          function scheduleResize(event, remember) {
+            if (!resizeDrag || event.pointerId !== resizeDrag.id) return;
+            var width = resizeDrag.width + event.screenX - resizeDrag.x;
+            var height = resizeDrag.height + event.screenY - resizeDrag.y;
+            if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+            if (remember) {
+              resizeFrame = null;
+              resizeReport(width, height, true);
+              return;
+            }
+            resizeFrame = requestAnimationFrame(function () {
+              resizeFrame = null;
+              resizeReport(width, height);
+            });
+          }
+          resizeHandle.addEventListener("pointermove", function (event) { scheduleResize(event, false); });
+          resizeHandle.addEventListener("pointerup", function (event) { scheduleResize(event, true); });
+          resizeHandle.addEventListener("lostpointercapture", function () { resizeDrag = null; });
+          resizeHandle.addEventListener("keydown", function (event) {
+            var offset = arrowOffsets[event.key];
+            if (!offset) return;
+            event.preventDefault();
+            resizeReport(window.innerWidth + offset[0], window.innerHeight + offset[1], true);
+          });
+
           var selectedReport = null;
           var activeRunRequest = 0;
           var statusElement = document.getElementById("status");
