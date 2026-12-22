@@ -1,0 +1,1205 @@
+<!doctype html>
+<html lang="en" class="redesign">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0"
+    />
+    <meta
+      name="description"
+      content="The open-source EasyEyes web app is meant to help anyone
+      test vision online. EasyEyes measures screen size once and uses the
+      webcam to track head and gaze continuously. It also allows use of a
+      smartphone to emulate a wireless keypad. Currently, we have a working
+      prototype with limited documentation. We are using it with PsychoPy.
+      You are welcome to use it with any online testing software."
+    />
+    <meta
+      name="keywords"
+      content="measure, calibration, psychology, psychophysics"
+    />
+
+    <!-- Global site tag (gtag.js) - Google Analytics -->
+    <script
+      async
+      src="https://www.googletagmanager.com/gtag/js?id=G-B8LSH945MT"
+    ></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag("js", new Date());
+
+      gtag("config", "G-B8LSH945MT");
+      function onCompatibilityClick() {
+        Swal.fire({
+          title: "Compatibility",
+          html: `<table class="compat-table">
+            <thead>
+              <tr>
+                <th rowspan="2"></th>
+                <th colspan="2" scope="colgroup"><span>Compiler page</span></th>
+                <th colspan="2" scope="colgroup"><span>Participant page</span></th>
+              </tr>
+              <tr>
+                <th scope="col"><i class="bi bi-display" aria-hidden="true"></i><span>Computer</span></th>
+                <th scope="col"><i class="bi bi-phone" aria-hidden="true"></i><span>Phone</span></th>
+                <th scope="col"><i class="bi bi-display" aria-hidden="true"></i><span>Computer</span></th>
+                <th scope="col"><i class="bi bi-phone" aria-hidden="true"></i><span>Phone</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Chrome</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Safari</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Firefox</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Edge</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Opera</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="compat-note">
+            Please report any exception to
+            <a href="mailto:denis.pelli@nyu.edu">denis.pelli@nyu.edu</a>.
+          </p>`,
+          confirmButtonColor: "#019267",
+          customClass: {
+            htmlContainer: "popup-text-container smaller-text",
+          },
+        });
+      }
+    </script>
+
+    <!-- External -->
+
+    <script
+      src="https://code.jquery.com/jquery-3.6.0.slim.min.js"
+      integrity="sha256-u7e5khyithlIdTpu22PHhENmPcRdFiHRjhAuHcs05RI="
+      crossorigin="anonymous"
+    ></script>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css"
+      integrity="sha384-EVSTQN3/azprG1Anm3QDgpJLIm9Nao0Yz1ztcQTwFspd3yD65VohhpuuCOmLASjC"
+      crossorigin="anonymous"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.6.1/font/bootstrap-icons.css"
+    />
+    <script
+      src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.min.js"
+      integrity="sha384-cVKIPhGWiC2Al4u+LWgxfKTRIcfu0JTxR+EQDz/bgldoEyl4H0zUF0QKbrJ0EcQF"
+      crossorigin="anonymous"
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <!-- Internal -->
+
+    <link rel="stylesheet" href="uni.css" />
+
+    <meta
+      name="author"
+      content="Denis Pelli, Peiling Jiang, Augustin Burchell"
+    />
+    <link rel="apple-touch-icon" href="media/apple-touch-icon-default.png" />
+    <link
+      rel="shortcut icon"
+      href="media/favicon-default.ico"
+      type="image/x-icon"
+    />
+    <title>EasyEyes | Parameter Glossary</title>
+
+    <style>
+      /* ---- Parameter Glossary ----
+         The glossary as a page of the site, in the manner of the Studio's
+         "Parameter catalog" (docs/experiment/source/studio/components/
+         ParamCatalog.tsx): topics down the left with their counts, a search
+         box, and one row per parameter (name, type, default, first
+         sentence) that opens to its allowed values, example and full
+         explanation. The data is the live glossary, the same one the
+         Compiler and the Studio read: /.netlify/functions/glossary. */
+      /* What stays in place while the list scrolls (Gedion, 2026-11-25):
+         the header (title, version), the topics at the left, and the search
+         box. Only the parameters move. The header is kept small for that
+         reason. Its height is measured by the script (--gl-head-h) so the
+         pieces under it know where to stop. */
+      .page-head.gl-head {
+        position: sticky;
+        top: var(--nav-h);
+        z-index: 3;
+        padding: 1.5rem 0 0.9rem;
+        background: var(--paper);
+      }
+      .page-head.gl-head h1 {
+        max-width: none;
+        margin: 0 0 0.45rem;
+        font-size: clamp(1.9rem, 3vw, 2.4rem);
+        line-height: 1.1;
+      }
+      .gl-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.35rem 1.25rem;
+        margin: 0;
+        font-family: var(--mono);
+        font-size: var(--text-sm);
+        color: var(--ink-3);
+      }
+      .gl-meta a {
+        color: var(--accent-ink);
+        text-underline-offset: 3px;
+      }
+      .gl {
+        display: grid;
+        grid-template-columns: 15.5rem minmax(0, 1fr);
+        gap: 2.25rem;
+        align-items: start;
+        padding-bottom: var(--space-5);
+      }
+
+      /* Topics: in place while the list scrolls. When there are more topics
+         than fit in the window they have no scrolling of their own: they
+         travel with the page until the last topic is in view and lock
+         there, and on the way back up until the first topic is in view and
+         lock there (Gedion, 2026-11-25). The script moves "top" for that;
+         the value here is the resting place and the fallback. */
+      .gl-topics {
+        position: sticky;
+        top: calc(var(--nav-h) + var(--gl-head-h, 6.5rem) + 0.5rem);
+        margin: 0.5rem 0 0;
+        padding: 0 0.35rem 0 0;
+        list-style: none;
+      }
+      .gl-topic {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+        width: 100%;
+        padding: 0.42rem 0.7rem;
+        border: 0;
+        border-radius: 9px;
+        background: transparent;
+        font-size: 0.98rem;
+        line-height: 1.3;
+        text-align: left;
+        color: var(--ink-2);
+        cursor: pointer;
+      }
+      .gl-topic:hover {
+        background: var(--paper-2);
+        color: var(--ink);
+      }
+      /* The chosen topic and the type chips use the Studio's own colors
+         (studio/styles.css: .cat-item.active and .type-chip), so the
+         glossary reads the same here as in the Studio's parameter catalog
+         (Gedion, 2026-11-25). They were gray at first. */
+      .gl-topic[aria-current="true"] {
+        background: #e1efd8;
+        font-weight: 600;
+        color: #157558;
+      }
+      .gl-topic[aria-current="true"] .gl-count {
+        color: #157558;
+      }
+      .gl-topic .gl-count {
+        flex: none;
+        font-family: var(--mono);
+        font-size: 0.72rem;
+        font-weight: 400;
+        color: var(--ink-3);
+      }
+      .gl-topic .gl-star {
+        margin-right: 0.35rem;
+        color: var(--green);
+      }
+      .gl-topics .gl-sep {
+        height: 1px;
+        margin: 0.45rem 0.7rem;
+        background: var(--rule);
+      }
+      .gl-topic-select {
+        display: none;
+      }
+
+      /* Search, and the name of what is listed. */
+      .gl-bar {
+        position: sticky;
+        top: calc(var(--nav-h) + var(--gl-head-h, 6.5rem));
+        z-index: 2;
+        padding: 0.5rem 0 0.75rem;
+        background: var(--paper);
+      }
+      .gl-search {
+        width: 100%;
+        height: 2.9rem;
+        padding: 0 1rem;
+        border: 1px solid var(--ink-4);
+        border-radius: 12px;
+        background: var(--paper);
+        font-size: 1.05rem;
+        color: var(--ink);
+      }
+      .gl-search:focus {
+        outline: none;
+        border-color: var(--green);
+        box-shadow: 0 0 0 3px rgba(1, 146, 103, 0.25);
+      }
+      .gl-label {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+        margin: 0.85rem 0 0;
+        font-family: var(--mono);
+        font-size: 0.72rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--ink-3);
+      }
+
+      /* Parameters. */
+      .gl-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border-top: 1px solid var(--rule);
+      }
+      .gl-entry {
+        border-bottom: 1px solid var(--rule);
+        scroll-margin-top: calc(var(--nav-h) + var(--gl-head-h, 6.5rem) + 8rem);
+      }
+      /* A row that opens is a button with a round arrow at its right end,
+         the usual sign of a list that opens (Gedion, 2026-11-25: it was not
+         clear that a row could be opened; he chose this over a "More" in
+         words). The arrow points down, and turns dark and points up when
+         the row is open. A parameter with nothing beyond its first
+         sentence is a plain row with no arrow. */
+      .gl-row {
+        position: relative;
+        display: block;
+        width: 100%;
+        padding: 0.8rem 0.75rem 0.85rem;
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        text-align: left;
+      }
+      button.gl-row {
+        padding-right: 3.25rem;
+        cursor: pointer;
+      }
+      .gl-entry:not(.open) button.gl-row:hover {
+        background: var(--paper-2);
+      }
+      button.gl-row:hover .gl-name {
+        color: var(--accent-ink);
+      }
+      .gl-row:focus-visible {
+        outline: 2px solid var(--green);
+        outline-offset: -2px;
+      }
+      .gl-toggle {
+        position: absolute;
+        top: 0.7rem;
+        right: 0.6rem;
+        display: grid;
+        place-items: center;
+        width: 1.9rem;
+        height: 1.9rem;
+        border-radius: 50%;
+        background: var(--fill);
+        font-size: 0.8rem;
+        line-height: 1;
+        color: var(--ink-2);
+        transition:
+          transform 0.18s ease,
+          background-color 0.15s ease,
+          color 0.15s ease;
+      }
+      button.gl-row:hover .gl-toggle,
+      .gl-entry.open .gl-toggle {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .gl-entry.open .gl-toggle {
+        transform: rotate(180deg);
+      }
+      .gl-hint {
+        margin: 0.3rem 0 0;
+        font-size: 0.86rem;
+        line-height: 1.4;
+        color: var(--ink-3);
+      }
+      .gl-rowhead {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.3rem 0.65rem;
+      }
+      .gl-name {
+        font-family: var(--mono);
+        font-size: 1rem;
+        font-weight: 500;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      .gl-type {
+        padding: 0.08rem 0.45rem 0.1rem;
+        border-radius: 5px;
+        background: var(--fill);
+        font-family: var(--mono);
+        font-size: 0.66rem;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--ink-2);
+      }
+      .gl-type-boolean {
+        background: #ede9fe;
+        color: #6d28d9;
+      }
+      .gl-type-numerical,
+      .gl-type-integer {
+        background: #e0f2fe;
+        color: #0369a1;
+      }
+      .gl-type-categorical,
+      .gl-type-multicategorical {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .gl-type-text {
+        background: #e1efd8;
+        color: #157558;
+      }
+      .gl-default {
+        font-family: var(--mono);
+        font-size: 0.8rem;
+        color: var(--ink-3);
+        overflow-wrap: anywhere;
+      }
+      .gl-first {
+        display: block;
+        margin: 0.3rem 0 0;
+        font-size: 0.97rem;
+        line-height: 1.5;
+        color: var(--ink-2);
+        /* A sentence can open with a parameter name too long for a phone. */
+        overflow-wrap: anywhere;
+      }
+      .gl-entry.open .gl-first {
+        display: none;
+      }
+      .gl-full {
+        margin: 0 0 1.1rem;
+        padding: 0 0.75rem;
+      }
+      .gl-full[hidden] {
+        display: none;
+      }
+      .gl-full p {
+        margin: 0;
+        max-width: 78ch;
+        font-size: 1rem;
+        line-height: 1.6;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+        color: var(--ink-2);
+      }
+      .gl-first a,
+      .gl-full a {
+        color: var(--accent-ink);
+        text-underline-offset: 3px;
+      }
+      .gl-facts {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 0.4rem 0.9rem;
+        margin: 0 0 0.75rem;
+        font-size: 0.9rem;
+      }
+      .gl-facts dt {
+        font-weight: 400;
+        color: var(--ink-3);
+      }
+      .gl-facts dd {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.3rem;
+        margin: 0;
+      }
+      .gl-code {
+        padding: 0.1rem 0.45rem 0.12rem;
+        border-radius: 6px;
+        background: var(--paper-2);
+        box-shadow: inset 0 0 0 1px var(--rule);
+        font-family: var(--mono);
+        font-size: 0.8rem;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      .gl-empty {
+        margin: 0;
+        padding: 2rem 0;
+        color: var(--ink-3);
+      }
+
+      /* While the glossary is on its way: rows of placeholders. */
+      @keyframes gl-sheen {
+        from {
+          background-position: 130% 0;
+        }
+        to {
+          background-position: -30% 0;
+        }
+      }
+      .gl-skel {
+        padding: 0.95rem 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      .gl-skel span {
+        display: block;
+        height: 0.75rem;
+        border-radius: 999px;
+        background-color: var(--fill);
+        background-image: linear-gradient(
+          100deg,
+          transparent 30%,
+          var(--paper) 50%,
+          transparent 70%
+        );
+        background-size: 260% 100%;
+        background-repeat: no-repeat;
+        animation: gl-sheen 1.25s ease-in-out infinite;
+      }
+      .gl-skel span + span {
+        margin-top: 0.55rem;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .gl-skel span {
+          animation: none;
+        }
+        .gl-toggle {
+          transition: none;
+        }
+      }
+
+      /* Narrow window: the topics become a menu above the search box. */
+      @media screen and (max-width: 860px) {
+        .gl {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0;
+        }
+        .gl-topics {
+          display: none;
+        }
+        .gl-topic-select {
+          display: block;
+          width: 100%;
+          height: 2.75rem;
+          margin: 0 0 0.6rem;
+          padding: 0 0.8rem;
+          border: 1px solid var(--ink-4);
+          border-radius: 12px;
+          background: var(--paper);
+          font-size: 1rem;
+          color: var(--ink);
+        }
+        /* On a phone only the topic menu and search box stay in place; a
+           fixed header as well would leave too little room for the list. */
+        .page-head.gl-head {
+          position: static;
+        }
+        .gl-bar {
+          top: var(--nav-h);
+          padding-top: 0.75rem;
+        }
+        .gl-entry {
+          scroll-margin-top: calc(var(--nav-h) + 11.5rem);
+        }
+      }
+    </style>
+    <script src="site.js" defer></script>
+  </head>
+
+  <body>
+    <nav class="navbar navbar-expand navbar-light bg-white">
+      <a class="navbar-brand" href="home.html"
+        ><img
+          class="easyeyes-logo"
+          src="media/easyeyes-default.svg"
+          alt="EasyEyes"
+          width="80px"
+          height="80px"
+      /></a>
+      <button
+        class="navbar-toggler"
+        type="button"
+        data-bs-toggle="collapse"
+        data-bs-target="#navbarNav"
+        aria-controls="navbarNav"
+        aria-expanded="false"
+        aria-label="Toggle navigation"
+      >
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="navbarNav">
+        <ul class="navbar-nav">
+          <li class="nav-item">
+            <a class="nav-link" href="compiler/">Compiler</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" id="nav-studio-link" href="../compiler/studio"
+              >Studio</a
+            >
+          </li>
+          <li class="nav-item">
+            <a
+              class="nav-link"
+              href="https://easyeyes.shinyapps.io/easyeyes_app/"
+              target="_blank"
+              >Analyze</a
+            >
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" id="nav-media-link" href="../compiler/?media=1"
+              >Media</a
+            >
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="../diff-or-join/">Diff/Join</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="../hiring.html">Hiring</a>
+          </li>
+          <li class="nav-item dropdown">
+            <a
+              class="nav-link dropdown-toggle"
+              href="#"
+              id="navbarDropdownMenuLink"
+              data-bs-toggle="dropdown"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              Docs
+            </a>
+            <div class="dropdown-menu" aria-labelledby="navbarDropdownMenuLink">
+              <a class="dropdown-item active" href="../glossary.html"
+                >Parameter Glossary</a
+              >
+              <a class="dropdown-item" href="../manual.html">Manual</a>
+              <a class="dropdown-item" onclick="onCompatibilityClick()"
+                >Compatibility</a
+              >
+              <a class="dropdown-item" href="../acknowledgements.html"
+                >Thanks</a
+              >
+              <a class="dropdown-item" href="../privacy.html">Privacy</a>
+              <a class="dropdown-item" href="../references.html">References</a>
+              <a
+                class="dropdown-item"
+                href="https://github.com/EasyEyes"
+                target="_blank"
+                >GitHub</a
+              >
+            </div>
+          </li>
+          <li class="nav-item dropdown">
+            <a
+              class="nav-link dropdown-toggle"
+              href="#"
+              id="navbarDropdownMenuLink"
+              data-bs-toggle="dropdown"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              Demos
+            </a>
+            <div class="dropdown-menu" aria-labelledby="navbarDropdownMenuLink">
+              <a class="nav-link" href="remote-calibrator/">Calibrator</a>
+              <a class="nav-link" href="virtual-keypad/">Keypad</a>
+              <a class="nav-link" href="../hdr/">HDR</a>
+            </div>
+          </li>
+          <li class="nav-item">
+            <a
+              class="nav-link"
+              href="https://docs.google.com/forms/d/e/1FAIpQLSdMf2q4jLHauS0NRrkaKaHWabwuUWjcDaRsj3Z1y0Gvoq7LEw/viewform?usp=header"
+              target="_blank"
+              >Report bug</a
+            >
+          </li>
+        </ul>
+      </div>
+    </nav>
+
+    <main>
+      <header class="page-head gl-head">
+        <h1>Parameter Glossary</h1>
+        <p class="gl-meta">
+          <span id="gl-version">&nbsp;</span>
+          <a
+            href="https://docs.google.com/spreadsheets/d/e/2PACX-1vQ8QswX_5h_oNS2Ly6VgoONGIxJHqDFjdZqWY_HUxH2Nr_LNkGDBL8FXz74l9BxVNR2AIXGhHir9GAd/pubhtml?gid=1287694458&single=true"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Open as a spreadsheet ↗</a
+          >
+        </p>
+      </header>
+
+      <div class="gl">
+        <ul class="gl-topics" id="gl-topics" aria-label="Topics"></ul>
+        <div>
+          <div class="gl-bar">
+            <select
+              class="gl-topic-select"
+              id="gl-topic-select"
+              aria-label="Topic"
+            ></select>
+            <input
+              class="gl-search"
+              id="gl-search"
+              type="search"
+              placeholder="Search all parameters…"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Search all parameters"
+            />
+            <p class="gl-label">
+              <span id="gl-label">&nbsp;</span><span id="gl-shown"></span>
+            </p>
+            <p class="gl-hint">
+              Select a parameter for its allowed values, example and full
+              explanation.
+            </p>
+          </div>
+          <ul class="gl-list" id="gl-list" aria-live="polite">
+            <li class="gl-skel">
+              <span style="width: 32%"></span><span style="width: 78%"></span>
+            </li>
+            <li class="gl-skel">
+              <span style="width: 24%"></span><span style="width: 66%"></span>
+            </li>
+            <li class="gl-skel">
+              <span style="width: 38%"></span><span style="width: 84%"></span>
+            </li>
+            <li class="gl-skel">
+              <span style="width: 28%"></span><span style="width: 58%"></span>
+            </li>
+            <li class="gl-skel">
+              <span style="width: 34%"></span><span style="width: 72%"></span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      /* The Parameter Glossary page. It reads the live glossary and lists it
+         the way the Studio's Parameter catalog does. */
+      (function () {
+        "use strict";
+
+        /* Topics. The glossary has no topic field, so a parameter's topic is
+           worked out from its name; the first rule that matches wins. These
+           rules are the Studio's own
+           (docs/experiment/source/studio/categories.ts). Keep the two in
+           step. */
+        var RULES = [
+          [/^_?calibrate/i, "Calibration"],
+          [/^_?need/i, "Requirements (needs)"],
+          [/^_prolific/i, "Prolific recruitment"],
+          [
+            /^_pavlovia|^_save|^save|^_?log|^_participant|^_session/i,
+            "Saving & logging",
+          ],
+          [/^_language|^_phrases|^international/i, "Language & phrases"],
+          [/^_timeout/i, "Timeouts"],
+          [
+            /^_author|^_about$|^_date|^_?invite|^_text|^_consent|^_debrief|^notes$|^_work|^_can/i,
+            "Study info & forms",
+          ],
+          [
+            /^_debug|^simulat|^screenshot|^error|^_track|^_daisy/i,
+            "Debugging & simulation",
+          ],
+          [/image/i, "Images"],
+          [/sound|masker|vocoder/i, "Sound"],
+          [/^movie/i, "Movies"],
+          [/^reading/i, "Reading"],
+          [/^rsvp/i, "RSVP reading"],
+          [/^_?question/i, "Questions & surveys"],
+          [/^font|^EasyEyesLettersVersion/, "Fonts"],
+          [/^instruction/i, "Instructions"],
+          [/^target/i, "Target & stimulus"],
+          [/^threshold/i, "Threshold (QUEST)"],
+          [/^spacing|^flanker/i, "Crowding & spacing"],
+          [/^_?show/i, "Display & feedback"],
+          [/^mark|^fixation/i, "Fixation & markers"],
+          [/^response|^_keyboard|^take/i, "Response & breaks"],
+          [/^_?block|^_?condition|^shuffle/i, "Blocks & conditions"],
+          [/^_?viewing|^screen|^flip|^set|^measure/i, "Screen & viewing"],
+        ];
+        /* The Studio's catalog also pins two starred groups, "For reading"
+           and "For sound". They are left out here at Gedion's request
+           (2026-11-25). */
+        var PRESETS = [];
+        var ALL = "All parameters";
+
+        function topicOf(name) {
+          for (var i = 0; i < RULES.length; i++)
+            if (RULES[i][0].test(name)) return RULES[i][1];
+          return name.charAt(0) === "_" ? "Experiment-wide (other)" : "Other";
+        }
+
+        var byName = function (a, b) {
+          return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+        };
+
+        var el = function (tag, cls, text) {
+          var node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text != null) node.textContent = text;
+          return node;
+        };
+
+        function firstSentence(text) {
+          var t = (text || "").replace(/\s+/g, " ").trim();
+          var end = t.indexOf(". ");
+          var s = end === -1 ? t : t.slice(0, end + 1);
+          return s.length > 180 ? s.slice(0, 177) + "…" : s;
+        }
+
+        /* The explanation as text, with any web address in it made a link. */
+        function fillWithLinks(node, text) {
+          var parts = String(text || "").split(
+            /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/,
+          );
+          parts.forEach(function (part, i) {
+            if (i % 2) {
+              var a = el("a", null, part);
+              a.href = part;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              node.appendChild(a);
+            } else if (part) node.appendChild(document.createTextNode(part));
+          });
+        }
+
+        var topicsEl = document.getElementById("gl-topics");
+        var selectEl = document.getElementById("gl-topic-select");
+        var searchEl = document.getElementById("gl-search");
+        var listEl = document.getElementById("gl-list");
+        var labelEl = document.getElementById("gl-label");
+        var shownEl = document.getElementById("gl-shown");
+        var versionEl = document.getElementById("gl-version");
+
+        var entries = []; // every parameter that is not obsolete, by name
+        var groups = []; // [{ name, entries, starred }]
+        var selected = ALL;
+        /* The parameters that are open. Any number can be open at once:
+           opening one does not close another (Gedion, 2026-11-25). */
+        var openNames = {};
+
+        function current() {
+          var q = searchEl.value.trim().toLowerCase();
+          if (q) {
+            var starts = entries.filter(function (e) {
+              return e.name.toLowerCase().indexOf(q) === 0;
+            });
+            var contains = entries.filter(function (e) {
+              return e.name.toLowerCase().indexOf(q) > 0;
+            });
+            return {
+              label: "Search: “" + searchEl.value.trim() + "”",
+              entries: starts.concat(contains),
+            };
+          }
+          var group = groups.filter(function (g) {
+            return g.name === selected;
+          })[0];
+          return { label: group.name, entries: group.entries };
+        }
+
+        function entryNode(e) {
+          /* Is there anything to open? Allowed values, an example, or more
+             explanation than the first sentence already shown. */
+          var first = firstSentence(e.explanation);
+          var whole = (e.explanation || "").replace(/\s+/g, " ").trim();
+          var hasMore = !!(
+            (e.categories && e.categories.length) ||
+            e.example ||
+            whole !== first
+          );
+          var open = hasMore && openNames[e.name] === true;
+          var li = el("li", "gl-entry" + (open ? " open" : ""));
+          li.id = e.name;
+
+          var row = el(hasMore ? "button" : "div", "gl-row");
+          if (hasMore) {
+            row.type = "button";
+            row.setAttribute("aria-expanded", open ? "true" : "false");
+          }
+          var head = el("span", "gl-rowhead");
+          head.appendChild(el("span", "gl-name", e.name));
+          /* One color per type, as in the Studio; a type it has no color
+             for ("4*numerical") keeps the gray chip there and here. */
+          var typeClass = /^[a-z]+$/.test(e.type || "")
+            ? " gl-type-" + e.type
+            : "";
+          head.appendChild(el("span", "gl-type" + typeClass, e.type));
+          if (e.default !== "" && e.default != null)
+            head.appendChild(el("span", "gl-default", "default " + e.default));
+          row.appendChild(head);
+          var firstEl = el("span", "gl-first");
+          if (hasMore) firstEl.textContent = first;
+          else fillWithLinks(firstEl, first); // the whole entry: its links work here
+          row.appendChild(firstEl);
+          if (hasMore) {
+            var toggle = el("span", "gl-toggle");
+            toggle.setAttribute("aria-hidden", "true");
+            toggle.appendChild(el("i", "bi bi-chevron-down"));
+            row.appendChild(toggle);
+          }
+          li.appendChild(row);
+          if (!hasMore) return li;
+
+          var full = el("div", "gl-full");
+          full.hidden = !open;
+          if ((e.categories && e.categories.length) || e.example) {
+            var facts = el("dl", "gl-facts");
+            if (e.categories && e.categories.length) {
+              facts.appendChild(el("dt", null, "Allowed values"));
+              var dd = el("dd");
+              e.categories.forEach(function (c) {
+                dd.appendChild(el("code", "gl-code", c));
+              });
+              facts.appendChild(dd);
+            }
+            if (e.example) {
+              facts.appendChild(el("dt", null, "Example"));
+              var dd2 = el("dd");
+              dd2.appendChild(el("code", "gl-code", e.example));
+              facts.appendChild(dd2);
+            }
+            full.appendChild(facts);
+          }
+          var p = el("p");
+          fillWithLinks(p, e.explanation);
+          full.appendChild(p);
+          li.appendChild(full);
+
+          row.addEventListener("click", function () {
+            var nowOpen = openNames[e.name] !== true;
+            if (nowOpen) openNames[e.name] = true;
+            else delete openNames[e.name];
+            // Only this row changes; the rows already open stay as they are.
+            li.classList.toggle("open", nowOpen);
+            row.setAttribute("aria-expanded", nowOpen ? "true" : "false");
+            full.hidden = !nowOpen;
+            // The address names the parameter just opened, so it can be
+            // shared; closing that one clears it.
+            if (nowOpen)
+              history.replaceState(null, "", "#" + encodeURIComponent(e.name));
+            else if (decodeURIComponent(location.hash.slice(1)) === e.name)
+              history.replaceState(
+                null,
+                "",
+                location.pathname + location.search,
+              );
+          });
+          return li;
+        }
+
+        function render() {
+          var view = current();
+          var searching = !!searchEl.value.trim();
+          Array.prototype.forEach.call(
+            topicsEl.querySelectorAll(".gl-topic"),
+            function (b) {
+              b.setAttribute(
+                "aria-current",
+                !searching && b.getAttribute("data-topic") === selected
+                  ? "true"
+                  : "false",
+              );
+            },
+          );
+          selectEl.value = selected;
+          labelEl.textContent = view.label;
+          shownEl.textContent =
+            view.entries.length +
+            (view.entries.length === 1 ? " parameter" : " parameters");
+          listEl.textContent = "";
+          if (!view.entries.length) {
+            var li = el("li");
+            li.appendChild(
+              el("p", "gl-empty", "No parameter has that in its name."),
+            );
+            listEl.appendChild(li);
+            return;
+          }
+          var frag = document.createDocumentFragment();
+          view.entries.forEach(function (e) {
+            frag.appendChild(entryNode(e));
+          });
+          listEl.appendChild(frag);
+        }
+
+        function choose(topic) {
+          selected = topic;
+          searchEl.value = "";
+          render();
+          /* Back to the start of the list: its first row directly under the
+             search bar, wherever that bar is held on this screen. */
+          var bar = document.querySelector(".gl-bar");
+          var listTop = listEl.getBoundingClientRect().top + window.scrollY;
+          var barFoot =
+            (parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight;
+          window.scrollTo({
+            top: Math.max(0, Math.min(window.scrollY, listTop - barFoot)),
+            behavior: "instant",
+          });
+        }
+
+        function buildTopics() {
+          topicsEl.textContent = "";
+          selectEl.textContent = "";
+          groups.forEach(function (g, i) {
+            if (i > 0 && g.starred !== groups[i - 1].starred) {
+              var sep = el("li", "gl-sep");
+              sep.setAttribute("aria-hidden", "true");
+              topicsEl.appendChild(sep);
+            }
+            var li = el("li");
+            var b = el("button", "gl-topic");
+            b.type = "button";
+            b.setAttribute("data-topic", g.name);
+            var name = el("span");
+            if (g.starred === 1) name.appendChild(el("span", "gl-star", "★"));
+            name.appendChild(document.createTextNode(g.name));
+            b.appendChild(name);
+            b.appendChild(el("span", "gl-count", String(g.entries.length)));
+            b.addEventListener("click", function () {
+              choose(g.name);
+            });
+            li.appendChild(b);
+            topicsEl.appendChild(li);
+
+            var o = el("option", null, g.name + " (" + g.entries.length + ")");
+            o.value = g.name;
+            selectEl.appendChild(o);
+          });
+        }
+
+        function openFromAddress() {
+          var name = decodeURIComponent(location.hash.replace(/^#/, ""));
+          if (!name) return;
+          var hit = entries.filter(function (e) {
+            return e.name === name;
+          })[0];
+          if (!hit) return;
+          selected = ALL;
+          searchEl.value = "";
+          openNames[name] = true;
+          render();
+          var node = document.getElementById(name);
+          // At once, not by the page's smooth scrolling: it may be far down.
+          if (node)
+            node.scrollIntoView({ block: "start", behavior: "instant" });
+        }
+
+        function start(data) {
+          var glossary = (data && data.glossary) || {};
+          entries = Object.keys(glossary)
+            .map(function (name) {
+              var e = glossary[name] || {};
+              return {
+                name: name,
+                type: String(e.type || ""),
+                default: e.default == null ? "" : String(e.default),
+                explanation: String(e.explanation || ""),
+                example: String(e.example || ""),
+                categories: Array.isArray(e.categories) ? e.categories : [],
+              };
+            })
+            .filter(function (e) {
+              return e.type !== "obsolete";
+            })
+            .sort(byName);
+
+          var map = {};
+          entries.forEach(function (e) {
+            var t = topicOf(e.name);
+            (map[t] = map[t] || []).push(e);
+          });
+          var topics = Object.keys(map)
+            .sort(function (a, b) {
+              return a.localeCompare(b);
+            })
+            .map(function (name) {
+              return { name: name, entries: map[name], starred: 2 };
+            });
+          var presets = PRESETS.map(function (p) {
+            var seen = {};
+            var list = [];
+            p[1].forEach(function (t) {
+              (map[t] || []).forEach(function (e) {
+                if (!seen[e.name]) {
+                  seen[e.name] = true;
+                  list.push(e);
+                }
+              });
+            });
+            return { name: p[0], entries: list.sort(byName), starred: 1 };
+          });
+          groups = [{ name: ALL, entries: entries, starred: 0 }].concat(
+            presets,
+            topics,
+          );
+
+          versionEl.textContent =
+            "Version " +
+            (data.version || "unknown") +
+            " · " +
+            entries.length +
+            " parameters";
+          buildTopics();
+          render();
+          openFromAddress();
+        }
+
+        function fail() {
+          versionEl.textContent = "The glossary could not be loaded";
+          listEl.textContent = "";
+          var li = el("li");
+          li.appendChild(
+            el(
+              "p",
+              "gl-empty",
+              "The glossary could not be loaded just now. Reload the page to try again, or open it as a spreadsheet with the link above.",
+            ),
+          );
+          listEl.appendChild(li);
+        }
+
+        /* The header's height, for the pieces that stop under it. */
+        var headEl = document.querySelector(".gl-head");
+        function measureHead() {
+          document.documentElement.style.setProperty(
+            "--gl-head-h",
+            headEl.offsetHeight + "px",
+          );
+        }
+        /* The topics travel with the page between two stops: their first
+           item just under the header, and their last item just above the
+           bottom of the window. Scrolling down moves them up toward the
+           second stop; scrolling up moves them down toward the first. When
+           all the topics fit, the two stops are the same and they stay put. */
+        var TOPICS_GAP = 8;
+        var TOPICS_FOOT = 20;
+        var topicsTop = null;
+        var lastScrollY = window.scrollY;
+        function placeTopics(moved) {
+          if (!topicsEl.offsetHeight) return; // phones: the topics are a menu
+          var upper =
+            parseFloat(getComputedStyle(headEl).top) +
+            headEl.offsetHeight +
+            TOPICS_GAP;
+          var lower = Math.min(
+            upper,
+            window.innerHeight - topicsEl.offsetHeight - TOPICS_FOOT,
+          );
+          if (topicsTop === null) topicsTop = upper;
+          topicsTop = Math.max(lower, Math.min(upper, topicsTop - moved));
+          topicsEl.style.top = topicsTop + "px";
+          /* The part of the topics that has slid up past the header is cut
+             off, so it cannot show faintly through the see-through menu. */
+          var hidden =
+            headEl.getBoundingClientRect().bottom -
+            topicsEl.getBoundingClientRect().top;
+          topicsEl.style.clipPath =
+            hidden > 0 ? "inset(" + Math.ceil(hidden) + "px 0 0 0)" : "";
+        }
+        window.addEventListener(
+          "scroll",
+          function () {
+            var y = window.scrollY;
+            placeTopics(y - lastScrollY);
+            lastScrollY = y;
+          },
+          { passive: true },
+        );
+        function measure() {
+          measureHead();
+          placeTopics(0);
+        }
+        measure();
+        window.addEventListener("resize", measure);
+        if (document.fonts && document.fonts.ready)
+          document.fonts.ready.then(measure);
+
+        searchEl.addEventListener("input", function () {
+          if (entries.length) render();
+        });
+        selectEl.addEventListener("change", function () {
+          choose(selectEl.value);
+        });
+        window.addEventListener("hashchange", function () {
+          if (entries.length) openFromAddress();
+        });
+
+        fetch("/.netlify/functions/glossary")
+          .then(function (response) {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.json();
+          })
+          .then(start)
+          .catch(fail);
+      })();
+    </script>
+
+    <footer>
+      <p>
+        Copyright © 2020 -
+        <script>
+          document.write(new Date().getFullYear());
+        </script>
+        New York University<br />Created by Denis Pelli and the EasyEyes team
+      </p>
+    </footer>
+  </body>
+</html>

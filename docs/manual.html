@@ -1,0 +1,1340 @@
+<!doctype html>
+<html lang="en" class="redesign">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0"
+    />
+    <meta
+      name="description"
+      content="The open-source EasyEyes web app is meant to help anyone
+      test vision online. EasyEyes measures screen size once and uses the
+      webcam to track head and gaze continuously. It also allows use of a
+      smartphone to emulate a wireless keypad. Currently, we have a working
+      prototype with limited documentation. We are using it with PsychoPy.
+      You are welcome to use it with any online testing software."
+    />
+    <meta
+      name="keywords"
+      content="measure, calibration, psychology, psychophysics"
+    />
+
+    <!-- Global site tag (gtag.js) - Google Analytics -->
+    <script
+      async
+      src="https://www.googletagmanager.com/gtag/js?id=G-B8LSH945MT"
+    ></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        dataLayer.push(arguments);
+      }
+      gtag("js", new Date());
+
+      gtag("config", "G-B8LSH945MT");
+      function onCompatibilityClick() {
+        Swal.fire({
+          title: "Compatibility",
+          html: `<table class="compat-table">
+            <thead>
+              <tr>
+                <th rowspan="2"></th>
+                <th colspan="2" scope="colgroup"><span>Compiler page</span></th>
+                <th colspan="2" scope="colgroup"><span>Participant page</span></th>
+              </tr>
+              <tr>
+                <th scope="col"><i class="bi bi-display" aria-hidden="true"></i><span>Computer</span></th>
+                <th scope="col"><i class="bi bi-phone" aria-hidden="true"></i><span>Phone</span></th>
+                <th scope="col"><i class="bi bi-display" aria-hidden="true"></i><span>Computer</span></th>
+                <th scope="col"><i class="bi bi-phone" aria-hidden="true"></i><span>Phone</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Chrome</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Safari</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Firefox</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Edge</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Opera</th>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-yes"><span class="compat-word">Yes</span></td>
+                <td class="compat-no"><span class="compat-word">No</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="compat-note">
+            Please report any exception to
+            <a href="mailto:denis.pelli@nyu.edu">denis.pelli@nyu.edu</a>.
+          </p>`,
+          confirmButtonColor: "#019267",
+          customClass: {
+            htmlContainer: "popup-text-container smaller-text",
+          },
+        });
+      }
+    </script>
+
+    <!-- External -->
+
+    <script
+      src="https://code.jquery.com/jquery-3.6.0.slim.min.js"
+      integrity="sha256-u7e5khyithlIdTpu22PHhENmPcRdFiHRjhAuHcs05RI="
+      crossorigin="anonymous"
+    ></script>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/css/bootstrap.min.css"
+      integrity="sha384-EVSTQN3/azprG1Anm3QDgpJLIm9Nao0Yz1ztcQTwFspd3yD65VohhpuuCOmLASjC"
+      crossorigin="anonymous"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.6.1/font/bootstrap-icons.css"
+    />
+    <script
+      src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.2/dist/js/bootstrap.min.js"
+      integrity="sha384-cVKIPhGWiC2Al4u+LWgxfKTRIcfu0JTxR+EQDz/bgldoEyl4H0zUF0QKbrJ0EcQF"
+      crossorigin="anonymous"
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <!-- Internal -->
+
+    <link rel="stylesheet" href="uni.css" />
+
+    <meta
+      name="author"
+      content="Denis Pelli, Peiling Jiang, Augustin Burchell"
+    />
+    <link rel="apple-touch-icon" href="media/apple-touch-icon-default.png" />
+    <link
+      rel="shortcut icon"
+      href="media/favicon-default.ico"
+      type="image/x-icon"
+    />
+    <title>EasyEyes | Manual</title>
+
+    <style>
+      /* ---- Manual ----
+         The EasyEyes Manual as a page of the site, set like a scientific
+         paper (Gedion, 2026-11-25): a large title with its subtitle, author
+         and date, a rule, then the sections in one column of text,
+         with the contents in the left margin. No search box and no label
+         row: the page starts with the Preface.
+         The text is the live Manual, Denis's published Google Doc, read
+         when the page opens; nothing of it is kept in this file.
+         The type is the site's own (the system font): the paper look comes
+         from the measure, the justified text, the headings in
+         capitals, the ruled table and the hanging references. */
+      .mn {
+        display: grid;
+        grid-template-columns: 14.5rem minmax(0, 1fr);
+        gap: 3.5rem;
+        align-items: start;
+        padding: 2.75rem 0 var(--space-5);
+      }
+
+      /* Contents, in the margin: they stay while the text scrolls, and on
+         a short window travel with the page between their first and last
+         item, as the glossary's topics do. The script moves "top". */
+      .mn-side {
+        position: sticky;
+        top: calc(var(--nav-h) + 1.5rem);
+      }
+      .mn-side-label {
+        margin: 0.35rem 0 0.6rem 0.7rem;
+        font-family: var(--mono);
+        font-size: 0.7rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--ink-3);
+      }
+      .mn-toc {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .mn-link {
+        display: block;
+        width: 100%;
+        padding: 0.4rem 0.7rem;
+        border: 0;
+        border-radius: 9px;
+        background: transparent;
+        font-size: 0.96rem;
+        line-height: 1.3;
+        text-align: left;
+        color: var(--ink-2);
+        cursor: pointer;
+      }
+      .mn-link:hover {
+        background: var(--paper-2);
+        color: var(--ink);
+      }
+      /* The section being read: the Studio's pale green, as on the
+         glossary page. */
+      .mn-link[aria-current="true"] {
+        background: #e1efd8;
+        font-weight: 600;
+        color: #157558;
+      }
+
+      /* Phones: the contents are a menu that stays under the site menu. */
+      .mn-bar {
+        display: none;
+      }
+
+      /* The paper. One column, about 70 characters wide. */
+      .mn-paper {
+        max-width: 42rem;
+      }
+      .mn-title {
+        margin: 0;
+        padding: 0 0 1.5rem;
+        border-bottom: 1.5px solid var(--ink);
+      }
+      .mn-title h1 {
+        max-width: none;
+        margin: 0;
+        font-size: clamp(2.7rem, 5.2vw, 4rem);
+        font-weight: 700;
+        line-height: 1.02;
+        letter-spacing: -0.03em;
+        color: var(--ink);
+      }
+      .mn-subtitle {
+        margin: 0.9rem 0 0;
+        font-size: clamp(1.2rem, 2vw, 1.45rem);
+        line-height: 1.3;
+        letter-spacing: -0.01em;
+        color: var(--ink-2);
+      }
+      .mn-byline {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.3rem 1.1rem;
+        margin: 1.5rem 0 0;
+        font-size: 1rem;
+        color: var(--ink-3);
+      }
+      .mn-author {
+        font-weight: 600;
+        color: var(--ink);
+      }
+      .mn-date {
+        font-family: var(--mono);
+        font-size: 0.82rem;
+      }
+      .mn-byline a {
+        margin-left: auto;
+        font-size: 0.9rem;
+        color: var(--accent-ink);
+        text-underline-offset: 3px;
+      }
+
+      .mn-section {
+        padding-top: 2.6rem;
+        scroll-margin-top: calc(var(--nav-h) + 1rem);
+      }
+      .mn-title + .mn-section,
+      .mn-body > .mn-section:first-child {
+        padding-top: 2rem;
+      }
+      /* Section headings keep the Manual's capitals. No numbers, here or
+         in the contents (Gedion, 2026-11-25). */
+      .mn-section h2 {
+        margin: 0;
+        font-size: 25px;
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: 0.06em;
+        color: var(--ink);
+      }
+      .mn-blurb {
+        margin: 0.3rem 0 0;
+        font-size: 0.98rem;
+        font-style: italic;
+        line-height: 1.45;
+        color: var(--ink-3);
+      }
+      .mn-section h2 + *,
+      .mn-blurb + * {
+        margin-top: 1rem !important;
+      }
+      .mn-p {
+        margin: 0 0 0.9rem;
+        font-size: 1.07rem;
+        line-height: 1.72;
+        color: var(--ink);
+        text-align: justify;
+        hyphens: auto;
+        -webkit-hyphens: auto;
+        overflow-wrap: anywhere;
+      }
+      /* A paragraph's opening words in capitals ("ROWS & COLUMNS.") are
+         its heading in the Manual; they are set a little smaller and
+         heavier so the capitals do not shout. The words are unchanged. */
+      .mn-lead {
+        font-size: 0.84em;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        color: var(--ink);
+      }
+      .mn-p strong {
+        font-weight: 650;
+        color: var(--ink);
+      }
+      .mn-indent {
+        padding-left: 2rem;
+        font-family: var(--mono);
+        font-size: 0.98rem;
+        text-align: left;
+      }
+      /* A paragraph the Manual begins with a bullet hangs from it. */
+      .mn-bullet {
+        margin-bottom: 0.4rem;
+        padding-left: 1.1rem;
+        text-indent: -0.72rem;
+        text-align: left;
+      }
+      .mn-bullet + .mn-p:not(.mn-bullet) {
+        margin-top: 0.9rem;
+      }
+      .mn-sub {
+        margin: 1.6rem 0 0.7rem;
+        font-size: 0.82rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--ink-2);
+      }
+      .mn-mono {
+        font-family: var(--mono);
+        font-size: 0.95em;
+      }
+      .mn-p a,
+      .mn-table a {
+        color: var(--accent-ink);
+        text-underline-offset: 3px;
+      }
+      /* References: smaller, each hanging from its first line. */
+      .mn-refs .mn-p {
+        margin-bottom: 0.55rem;
+        padding-left: 1.7rem;
+        text-indent: -1.7rem;
+        font-size: 0.96rem;
+        line-height: 1.55;
+        text-align: left;
+        hyphens: manual;
+        -webkit-hyphens: manual;
+      }
+      /* A line that is only a web address belongs to the reference above
+         it: it sits under that reference's text, not at the margin. */
+      .mn-refs .mn-p.mn-url {
+        margin-top: -0.3rem;
+        text-indent: 0;
+      }
+      .mn-img {
+        display: inline-block;
+        height: 1.3em;
+        width: auto;
+        margin: 0 0.15em;
+        padding: 1px 3px;
+        border-radius: 4px;
+        background: #fff;
+        vertical-align: -0.28em;
+      }
+      .mn-img.mn-img-large {
+        display: block;
+        height: auto;
+        max-width: 100%;
+        margin: 0.6rem 0;
+        padding: 0.5rem;
+        border-radius: 10px;
+      }
+      /* A table as in a paper: a rule above and below, hairlines between
+         rows, no boxes. */
+      .mn-table {
+        width: 100%;
+        margin: 0 0 1.2rem;
+        border-collapse: collapse;
+        border-top: 1.5px solid var(--ink);
+        border-bottom: 1.5px solid var(--ink);
+        font-size: 0.95rem;
+        line-height: 1.5;
+      }
+      .mn-table td {
+        padding: 0.5rem 1.1rem 0.5rem 0;
+        border-top: 1px solid var(--rule);
+        vertical-align: top;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      .mn-table tr:first-child td {
+        border-top: 0;
+      }
+      .mn-table td:last-child {
+        padding-right: 0;
+      }
+      .mn-end {
+        width: 3rem;
+        height: 1.5px;
+        margin: 3rem 0 0;
+        border: 0;
+        background: var(--ink);
+        opacity: 1;
+      }
+      .mn-empty {
+        margin: 0;
+        padding: 2rem 0;
+        font-size: 1.02rem;
+        color: var(--ink-3);
+      }
+
+      /* While the Manual is on its way: placeholder lines. */
+      @keyframes mn-sheen {
+        from {
+          background-position: 130% 0;
+        }
+        to {
+          background-position: -30% 0;
+        }
+      }
+      .mn-skel {
+        padding: 2rem 0 0.6rem;
+      }
+      .mn-skel span {
+        display: block;
+        height: 0.75rem;
+        border-radius: 999px;
+        background-color: var(--fill);
+        background-image: linear-gradient(
+          100deg,
+          transparent 30%,
+          var(--paper) 50%,
+          transparent 70%
+        );
+        background-size: 260% 100%;
+        background-repeat: no-repeat;
+        animation: mn-sheen 1.25s ease-in-out infinite;
+      }
+      .mn-skel span + span {
+        margin-top: 0.7rem;
+      }
+      .mn-skel span:first-child {
+        height: 0.95rem;
+        margin-bottom: 1.1rem;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mn-skel span {
+          animation: none;
+        }
+      }
+
+      @media screen and (max-width: 1000px) {
+        .mn {
+          gap: 2.25rem;
+        }
+      }
+      /* Narrow window: the contents become a menu that stays under the
+         site menu, and the text is set ragged, which reads better in a
+         narrow column. */
+      @media screen and (max-width: 860px) {
+        .mn {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0;
+          padding-top: 0;
+        }
+        .mn-side {
+          display: none;
+        }
+        .mn-bar {
+          position: sticky;
+          top: var(--nav-h);
+          z-index: 2;
+          display: block;
+          padding: 0.7rem 0;
+          background: var(--paper);
+        }
+        .mn-select {
+          display: block;
+          width: 100%;
+          height: 2.75rem;
+          padding: 0 0.8rem;
+          border: 1px solid var(--ink-4);
+          border-radius: 12px;
+          background: var(--paper);
+          font-size: 1rem;
+          color: var(--ink);
+        }
+        .mn-title {
+          padding-top: 1.1rem;
+        }
+        .mn-byline a {
+          margin-left: 0;
+        }
+        .mn-p {
+          font-size: 1.03rem;
+          text-align: left;
+          hyphens: manual;
+          -webkit-hyphens: manual;
+        }
+      }
+    </style>
+    <script src="site.js" defer></script>
+  </head>
+
+  <body>
+    <nav class="navbar navbar-expand navbar-light bg-white">
+      <a class="navbar-brand" href="home.html"
+        ><img
+          class="easyeyes-logo"
+          src="media/easyeyes-default.svg"
+          alt="EasyEyes"
+          width="80px"
+          height="80px"
+      /></a>
+      <button
+        class="navbar-toggler"
+        type="button"
+        data-bs-toggle="collapse"
+        data-bs-target="#navbarNav"
+        aria-controls="navbarNav"
+        aria-expanded="false"
+        aria-label="Toggle navigation"
+      >
+        <span class="navbar-toggler-icon"></span>
+      </button>
+      <div class="collapse navbar-collapse" id="navbarNav">
+        <ul class="navbar-nav">
+          <li class="nav-item">
+            <a class="nav-link" href="compiler/">Compiler</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" id="nav-studio-link" href="../compiler/studio"
+              >Studio</a
+            >
+          </li>
+          <li class="nav-item">
+            <a
+              class="nav-link"
+              href="https://easyeyes.shinyapps.io/easyeyes_app/"
+              target="_blank"
+              >Analyze</a
+            >
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" id="nav-media-link" href="../compiler/?media=1"
+              >Media</a
+            >
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="../diff-or-join/">Diff/Join</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="../hiring.html">Hiring</a>
+          </li>
+          <li class="nav-item dropdown">
+            <a
+              class="nav-link dropdown-toggle"
+              href="#"
+              id="navbarDropdownMenuLink"
+              data-bs-toggle="dropdown"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              Docs
+            </a>
+            <div class="dropdown-menu" aria-labelledby="navbarDropdownMenuLink">
+              <a class="dropdown-item" href="../glossary.html"
+                >Parameter Glossary</a
+              >
+              <a class="dropdown-item active" href="../manual.html">Manual</a>
+              <a class="dropdown-item" onclick="onCompatibilityClick()"
+                >Compatibility</a
+              >
+              <a class="dropdown-item" href="../acknowledgements.html"
+                >Thanks</a
+              >
+              <a class="dropdown-item" href="../privacy.html">Privacy</a>
+              <a class="dropdown-item" href="../references.html">References</a>
+              <a
+                class="dropdown-item"
+                href="https://github.com/EasyEyes"
+                target="_blank"
+                >GitHub</a
+              >
+            </div>
+          </li>
+          <li class="nav-item dropdown">
+            <a
+              class="nav-link dropdown-toggle"
+              href="#"
+              id="navbarDropdownMenuLink"
+              data-bs-toggle="dropdown"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              Demos
+            </a>
+            <div class="dropdown-menu" aria-labelledby="navbarDropdownMenuLink">
+              <a class="nav-link" href="remote-calibrator/">Calibrator</a>
+              <a class="nav-link" href="virtual-keypad/">Keypad</a>
+              <a class="nav-link" href="../hdr/">HDR</a>
+            </div>
+          </li>
+          <li class="nav-item">
+            <a
+              class="nav-link"
+              href="https://docs.google.com/forms/d/e/1FAIpQLSdMf2q4jLHauS0NRrkaKaHWabwuUWjcDaRsj3Z1y0Gvoq7LEw/viewform?usp=header"
+              target="_blank"
+              >Report bug</a
+            >
+          </li>
+        </ul>
+      </div>
+    </nav>
+
+    <main>
+      <div class="mn">
+        <aside class="mn-side" id="mn-side" aria-label="Contents">
+          <p class="mn-side-label">Contents</p>
+          <ul class="mn-toc" id="mn-toc"></ul>
+        </aside>
+        <div>
+          <div class="mn-bar">
+            <select
+              class="mn-select"
+              id="mn-select"
+              aria-label="Section"
+            ></select>
+          </div>
+          <article class="mn-paper">
+            <header class="mn-title">
+              <h1>EasyEyes Manual</h1>
+              <p class="mn-subtitle" id="mn-subtitle">&nbsp;</p>
+              <p class="mn-byline">
+                <span class="mn-author" id="mn-author">&nbsp;</span>
+                <span class="mn-date" id="mn-date"></span>
+                <a
+                  href="https://docs.google.com/document/u/1/d/e/2PACX-1vTTrqaSyva2afVupLchBjfTHc_YW5jAbEexGbudXMJ9xMKPBDA3nxQmHXa4wjnAoSVabeEA8T9CGIMa/pub"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Open as a Google Doc ↗</a
+                >
+              </p>
+            </header>
+            <div class="mn-body" id="mn-body" aria-live="polite">
+              <div class="mn-skel">
+                <span style="width: 30%"></span><span style="width: 100%"></span
+                ><span style="width: 96%"></span><span style="width: 98%"></span
+                ><span style="width: 62%"></span>
+              </div>
+              <div class="mn-skel">
+                <span style="width: 24%"></span><span style="width: 97%"></span
+                ><span style="width: 100%"></span
+                ><span style="width: 94%"></span
+                ><span style="width: 48%"></span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      /* The Manual page. It reads Denis's published Google Doc when it
+         opens and sets it again in the site's own type, like a paper: the
+         title block, then one section per heading, with the
+         Manual's own table of contents in the margin. Nothing from the
+         document is written into the page as HTML: every piece is rebuilt
+         as text, so the page shows the Manual's words and nothing else. */
+      (function () {
+        var DOC_URL =
+          "https://docs.google.com/document/d/e/2PACX-1vTTrqaSyva2afVupLchBjfTHc_YW5jAbEexGbudXMJ9xMKPBDA3nxQmHXa4wjnAoSVabeEA8T9CGIMa/pub";
+
+        var sideEl = document.getElementById("mn-side");
+        var tocEl = document.getElementById("mn-toc");
+        var selectEl = document.getElementById("mn-select");
+        var bodyEl = document.getElementById("mn-body");
+        var barEl = document.querySelector(".mn-bar");
+        var navEl = document.querySelector("nav.navbar");
+
+        var sections = []; // {id, slug, title, short, blurb, blocks, node, link}
+        var idToSlug = {};
+
+        var el = function (tag, cls, text) {
+          var node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text != null) node.textContent = text;
+          return node;
+        };
+        var clean = function (t) {
+          return String(t || "").replace(/ /g, " ");
+        };
+        var slugify = function (t) {
+          return (
+            clean(t)
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-+|-+$/g, "") || "section"
+          );
+        };
+
+        /* ---- Reading the document ---- */
+
+        /* Google names its styles c1, c2, ... afresh at each publish, so
+           what a class means is read from the document's own style sheet. */
+        function readMarks(doc) {
+          var marks = {};
+          Array.prototype.forEach.call(
+            doc.querySelectorAll("style"),
+            function (s) {
+              var re = /\.(c\d+)\{([^}]*)\}/g;
+              var m;
+              while ((m = re.exec(s.textContent))) {
+                var d = m[2];
+                marks[m[1]] = {
+                  b: /font-weight:\s*(700|bold)/.test(d),
+                  i: /font-style:\s*italic/.test(d),
+                  s: /text-decoration:[^;]*line-through/.test(d),
+                  sub: /vertical-align:\s*sub/.test(d),
+                  sup: /vertical-align:\s*super/.test(d),
+                  mono: /font-family:[^;]*(Mono|Courier|Consolas)/i.test(d),
+                };
+              }
+            },
+          );
+          return marks;
+        }
+
+        /* A link in a published doc goes through google.com/url?q=...;
+           this gives back the address it was written with. */
+        function realHref(href) {
+          if (!href) return null;
+          if (href.charAt(0) === "#") return href;
+          try {
+            var u = new URL(href, DOC_URL);
+            if (
+              /(^|\.)google\.com$/.test(u.hostname) &&
+              u.pathname === "/url" &&
+              u.searchParams.get("q")
+            )
+              u = new URL(u.searchParams.get("q"));
+            return u.protocol === "http:" ||
+              u.protocol === "https:" ||
+              u.protocol === "mailto:"
+              ? u.href
+              : null;
+          } catch (e) {
+            return null;
+          }
+        }
+
+        /* An element's text as a list of runs: {text, b, i, s, sub, sup,
+           mono, href} or {img} or {br}. */
+        function runsOf(node, marks, inherited, out) {
+          out = out || [];
+          inherited = inherited || {};
+          Array.prototype.forEach.call(node.childNodes, function (child) {
+            if (child.nodeType === 3) {
+              if (child.nodeValue) {
+                var run = { text: clean(child.nodeValue) };
+                for (var k in inherited)
+                  if (inherited[k]) run[k] = inherited[k];
+                out.push(run);
+              }
+              return;
+            }
+            if (child.nodeType !== 1) return;
+            var tag = child.tagName;
+            if (tag === "BR") return void out.push({ br: true });
+            if (tag === "IMG") {
+              var src = child.getAttribute("src") || "";
+              if (/^https:\/\//.test(src)) {
+                var st = child.getAttribute("style") || "";
+                var h = /height:\s*([\d.]+)px/.exec(st);
+                out.push({ img: src, height: h ? parseFloat(h[1]) : 0 });
+              }
+              return;
+            }
+            if (tag === "STYLE" || tag === "SCRIPT") return;
+            var next = {};
+            for (var key in inherited) next[key] = inherited[key];
+            (child.getAttribute("class") || "")
+              .split(/\s+/)
+              .forEach(function (c) {
+                var mk = marks[c];
+                if (!mk) return;
+                for (var p in mk) if (mk[p]) next[p] = true;
+              });
+            if (tag === "B" || tag === "STRONG") next.b = true;
+            if (tag === "I" || tag === "EM") next.i = true;
+            if (tag === "SUB") next.sub = true;
+            if (tag === "SUP") next.sup = true;
+            if (tag === "A") {
+              var href = realHref(child.getAttribute("href"));
+              if (href) next.href = href;
+            }
+            if (tag === "P" && out.length && !out[out.length - 1].br)
+              out.push({ br: true });
+            runsOf(child, marks, next, out);
+          });
+          return out;
+        }
+        var textOf = function (runs) {
+          return runs
+            .map(function (r) {
+              return r.text || (r.br ? " " : "");
+            })
+            .join("");
+        };
+        var hasContent = function (runs) {
+          return (
+            !!textOf(runs).trim() ||
+            runs.some(function (r) {
+              return r.img;
+            })
+          );
+        };
+
+        /* The length of a paragraph's opening words when they are a heading
+           in capitals, such as "ROWS & COLUMNS." or "CREATING AN EasyEyes
+           TABLE."; otherwise 0. */
+        function leadLength(text) {
+          var m = /^(.{2,70}?[.:])(\s|$)/.exec(text);
+          if (!m) return 0;
+          var words = m[1]
+            .replace(/[.:,;&()'’"“”\-–\/]/g, " ")
+            .split(/\s+/)
+            .filter(Boolean);
+          if (!words.length) return 0;
+          var ok = words.every(function (w) {
+            return w === w.toUpperCase() || w === "EasyEyes";
+          });
+          var caps = words.some(function (w) {
+            return /[A-Z]{2,}/.test(w);
+          });
+          return ok && caps ? m[1].length : 0;
+        }
+
+        function paragraphBlock(runs) {
+          while (runs.length && runs[0].br) runs = runs.slice(1);
+          while (runs.length && runs[runs.length - 1].br)
+            runs = runs.slice(0, -1);
+          // Leading spaces: a few words set in from the margin (a formula)
+          // are kept set in; a whole paragraph begun that way is not.
+          var raw = textOf(runs);
+          var pad =
+            runs.length && runs[0].text != null ? /^\s+/.exec(raw) : null;
+          if (pad) {
+            var cut = pad[0].length;
+            runs = runs
+              .map(function (r) {
+                if (!cut || r.text == null) return r;
+                var take = Math.min(cut, r.text.length);
+                cut -= take;
+                var copy = {};
+                for (var k in r) copy[k] = r[k];
+                copy.text = r.text.slice(take);
+                return copy;
+              })
+              .filter(function (r) {
+                return r.text !== "";
+              });
+          }
+          var text = textOf(runs).trim();
+          var words = runs.filter(function (r) {
+            return r.text && r.text.trim();
+          });
+          var allBold =
+            words.length > 0 &&
+            words.every(function (r) {
+              return r.b;
+            });
+          var noLink = !runs.some(function (r) {
+            return r.href;
+          });
+          var capsLine =
+            text.length < 80 &&
+            /[A-Z]{3,}/.test(text) &&
+            text === text.toUpperCase() &&
+            !/[.:]$/.test(text);
+          if (noLink && text.length < 80 && text && (allBold || capsLine))
+            return { type: "sub", runs: runs };
+          return {
+            type: "p",
+            runs: runs,
+            indent: !!pad && pad[0].length >= 3 && text.length < 90,
+            bullet: /^[•·▪◦‣-]\s/.test(text),
+            url: /^https?:\/\/\S+$/.test(text),
+            lead: leadLength(text),
+          };
+        }
+
+        function parse(doc) {
+          var marks = readMarks(doc);
+          var root = doc.getElementById("contents") || doc.body;
+          var titleRows = [];
+          var toc = [];
+          var all = [];
+          var current = null;
+
+          function start(h) {
+            current = {
+              id: h.id || "",
+              title: clean(h.textContent).trim(),
+              blocks: [],
+            };
+            all.push(current);
+          }
+          function addParagraph(p) {
+            if (!current) return; // the running head before the first heading
+            var runs = runsOf(p, marks);
+            if (hasContent(runs)) current.blocks.push(paragraphBlock(runs));
+          }
+          function table(t) {
+            var rows = Array.prototype.slice.call(t.rows);
+            var wide = rows.some(function (r) {
+              return r.cells.length > 1;
+            });
+            var h = t.querySelector("h1");
+            if (!current && !h) {
+              // The title block: title, subtitle, author, date.
+              rows.forEach(function (r) {
+                var line = clean(r.textContent).replace(/\s+/g, " ").trim();
+                if (line) titleRows.push(line);
+              });
+              return;
+            }
+            if (!wide) {
+              rows.forEach(function (r) {
+                Array.prototype.forEach.call(r.cells, walk);
+              });
+              return;
+            }
+            if (h) start(h);
+            if (h && /table of contents/i.test(current.title)) {
+              current.isContents = true;
+              rows.forEach(function (r) {
+                if (r.cells.length < 2 || r.querySelector("h1")) return;
+                var name = clean(r.cells[0].textContent)
+                  .replace(/\s+/g, " ")
+                  .trim();
+                var link = r.querySelector('a[href^="#"]');
+                if (name)
+                  toc.push({
+                    name: name,
+                    blurb: clean(r.cells[1].textContent)
+                      .replace(/\s+/g, " ")
+                      .trim(),
+                    id: link ? link.getAttribute("href").slice(1) : "",
+                  });
+              });
+              return;
+            }
+            if (!current) return;
+            var block = { type: "table", rows: [] };
+            rows.forEach(function (r) {
+              if (r.querySelector("h1")) return;
+              var cells = Array.prototype.map.call(r.cells, function (c) {
+                return runsOf(c, marks);
+              });
+              if (cells.some(hasContent)) block.rows.push(cells);
+            });
+            if (block.rows.length) current.blocks.push(block);
+          }
+          function walk(node) {
+            Array.prototype.forEach.call(node.children, function (c) {
+              var tag = c.tagName;
+              if (tag === "TABLE") table(c);
+              else if (tag === "H1") start(c);
+              else if (/^H[2-6]$/.test(tag)) {
+                var runs = runsOf(c, marks);
+                if (current && hasContent(runs))
+                  current.blocks.push({ type: "sub", runs: runs });
+              } else if (tag === "P") addParagraph(c);
+              else if (tag === "UL" || tag === "OL")
+                Array.prototype.forEach.call(c.children, addParagraph);
+              else if (tag !== "STYLE" && tag !== "SCRIPT" && tag !== "HR")
+                walk(c);
+            });
+          }
+          walk(root);
+
+          var kept = all.filter(function (s) {
+            return !s.isContents;
+          });
+          // Names and one-line descriptions from the Manual's own table of
+          // contents: by its links first, and by position for rows without.
+          kept.forEach(function (s, i) {
+            var entry = toc.filter(function (t) {
+              return t.id && t.id === s.id;
+            })[0];
+            if (!entry && toc.length === kept.length && !toc[i].id)
+              entry = toc[i];
+            s.short = entry
+              ? entry.name
+              : s.title.charAt(0) + s.title.slice(1).toLowerCase();
+            s.blurb = entry ? entry.blurb : "";
+          });
+          var used = {};
+          kept.forEach(function (s) {
+            var slug = slugify(s.short);
+            while (used[slug]) slug += "-2";
+            used[slug] = true;
+            s.slug = slug;
+            if (s.id) idToSlug[s.id] = slug;
+          });
+          return { sections: kept, titleRows: titleRows };
+        }
+
+        /* ---- Showing it ---- */
+
+        var URL_RE = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/;
+
+        function link(href, text) {
+          var a = el("a", null, text);
+          if (href.charAt(0) === "#") {
+            var slug = idToSlug[href.slice(1)];
+            a.href = slug ? "#" + slug : "#";
+            if (slug)
+              a.addEventListener("click", function (ev) {
+                ev.preventDefault();
+                go(slug);
+              });
+          } else {
+            a.href = href;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+          }
+          return a;
+        }
+
+        function addRuns(parent, runs, lead) {
+          var seen = 0; // characters of text placed so far, for the lead-in
+          var leadEl = null;
+          runs.forEach(function (r) {
+            if (r.br) return void parent.appendChild(el("br"));
+            if (r.img) {
+              var img = el(
+                "img",
+                "mn-img" + (r.height > 60 ? " mn-img-large" : ""),
+              );
+              img.src = r.img;
+              img.alt = "";
+              /* Google does not let a picture from a published doc be
+                 shown on another site, so today none of them load. One
+                 that fails is taken out, with the space it leaves. */
+              img.addEventListener("error", function () {
+                var before = img.previousSibling;
+                var after = img.nextSibling;
+                if (
+                  before &&
+                  before.nodeType === 3 &&
+                  after &&
+                  after.nodeType === 3 &&
+                  /^[,.;:)]/.test(after.nodeValue)
+                )
+                  before.nodeValue = before.nodeValue.replace(/\s+$/, "");
+                img.remove();
+              });
+              return void parent.appendChild(img);
+            }
+            var text = r.text;
+            while (text) {
+              var inLead = lead && seen < lead;
+              var piece = inLead ? text.slice(0, lead - seen) : text;
+              text = text.slice(piece.length);
+              seen += piece.length;
+              var inner = parent;
+              if (inLead) {
+                if (!leadEl) {
+                  leadEl = el("span", "mn-lead");
+                  parent.appendChild(leadEl);
+                }
+                inner = leadEl;
+              }
+              var tags = [];
+              if (r.b && !inLead) tags.push("strong");
+              if (r.i) tags.push("em");
+              if (r.s) tags.push("s");
+              if (r.sub) tags.push("sub");
+              if (r.sup) tags.push("sup");
+              tags.forEach(function (t) {
+                var n = el(t);
+                inner.appendChild(n);
+                inner = n;
+              });
+              if (r.mono) {
+                var mono = el("span", "mn-mono");
+                inner.appendChild(mono);
+                inner = mono;
+              }
+              if (r.href) inner.appendChild(link(r.href, piece));
+              else
+                piece.split(URL_RE).forEach(function (part, i) {
+                  if (!part) return;
+                  if (i % 2) inner.appendChild(link(part, part));
+                  else inner.appendChild(document.createTextNode(part));
+                });
+            }
+          });
+        }
+
+        function blockNode(b) {
+          if (b.type === "sub") {
+            var h = el("h3", "mn-sub");
+            addRuns(h, b.runs, 0);
+            return h;
+          }
+          if (b.type === "table") {
+            var table = el("table", "mn-table");
+            var body = el("tbody");
+            b.rows.forEach(function (cells) {
+              var tr = el("tr");
+              cells.forEach(function (cell) {
+                var td = el("td");
+                addRuns(td, cell, 0);
+                tr.appendChild(td);
+              });
+              body.appendChild(tr);
+            });
+            table.appendChild(body);
+            return table;
+          }
+          var p = el(
+            "p",
+            "mn-p" +
+              (b.indent ? " mn-indent" : "") +
+              (b.bullet ? " mn-bullet" : "") +
+              (b.url ? " mn-url" : ""),
+          );
+          addRuns(p, b.runs, b.lead);
+          return p;
+        }
+
+        function render() {
+          bodyEl.textContent = "";
+          tocEl.textContent = "";
+          selectEl.textContent = "";
+          var frag = document.createDocumentFragment();
+          sections.forEach(function (s) {
+            var sec = el(
+              "section",
+              "mn-section" + (/^references?$/i.test(s.title) ? " mn-refs" : ""),
+            );
+            sec.id = s.slug;
+            sec.appendChild(el("h2", null, s.title));
+            if (s.blurb) sec.appendChild(el("p", "mn-blurb", s.blurb));
+            s.blocks.forEach(function (b) {
+              sec.appendChild(blockNode(b));
+            });
+            s.node = sec;
+            frag.appendChild(sec);
+
+            var li = el("li");
+            var b = el("button", "mn-link");
+            b.type = "button";
+            b.textContent = s.short;
+            b.addEventListener("click", function () {
+              go(s.slug);
+            });
+            s.link = b;
+            li.appendChild(b);
+            tocEl.appendChild(li);
+
+            var opt = el("option", null, s.short);
+            opt.value = s.slug;
+            selectEl.appendChild(opt);
+          });
+          frag.appendChild(el("hr", "mn-end"));
+          bodyEl.appendChild(frag);
+        }
+
+        function bySlug(slug) {
+          return sections.filter(function (s) {
+            return s.slug === slug;
+          })[0];
+        }
+
+        /* Where the text begins under whatever is held at the top of the
+           window: the site menu, and on a phone the section menu too. */
+        function topEdge() {
+          return barEl.offsetHeight
+            ? barEl.getBoundingClientRect().bottom
+            : navEl.getBoundingClientRect().bottom;
+        }
+
+        function go(slug) {
+          var s = bySlug(slug);
+          if (!s) return;
+          var first = s === sections[0];
+          var y = first
+            ? 0
+            : s.node.getBoundingClientRect().top +
+              window.scrollY -
+              topEdge() +
+              14;
+          window.scrollTo({ top: Math.max(0, y), behavior: "instant" });
+          history.replaceState(
+            null,
+            "",
+            first ? location.pathname + location.search : "#" + slug,
+          );
+          spy();
+        }
+
+        /* Which section is being read: the last one whose heading has
+           come up to the top of the text. */
+        function spy() {
+          var line = topEdge() + 90;
+          var now = null;
+          sections.forEach(function (s) {
+            if (
+              s.node &&
+              (now === null || s.node.getBoundingClientRect().top <= line)
+            )
+              now = s;
+          });
+          sections.forEach(function (s) {
+            s.link.setAttribute("aria-current", s === now ? "true" : "false");
+          });
+          if (now && document.activeElement !== selectEl)
+            selectEl.value = now.slug;
+        }
+
+        function start(doc) {
+          var parsed = parse(doc);
+          sections = parsed.sections;
+          if (!sections.length) return fail();
+          // "EASY EYES MANUAL" is the page's own title. The rest of the
+          // doc's title block goes under it: what it is, who wrote it,
+          // when.
+          var rows = parsed.titleRows.slice(1);
+          document.getElementById("mn-subtitle").textContent = rows[0] || "";
+          document.getElementById("mn-author").textContent = rows[1] || "";
+          document.getElementById("mn-date").textContent = rows
+            .slice(2)
+            .join(" · ");
+          render();
+          placeContents(0);
+          var wanted = decodeURIComponent(location.hash.slice(1));
+          if (wanted && idToSlug[wanted]) wanted = idToSlug[wanted];
+          if (wanted && bySlug(wanted)) go(wanted);
+          else spy();
+        }
+
+        function fail() {
+          bodyEl.textContent = "";
+          bodyEl.appendChild(
+            el(
+              "p",
+              "mn-empty",
+              "The Manual could not be loaded just now. Reload the page to try again, or open it as a Google Doc with the link above.",
+            ),
+          );
+        }
+
+        /* The contents travel with the page between two stops, as the
+           glossary's topics do: first item under the site menu, last item
+           above the bottom of the window. When they all fit, they stay. */
+        var SIDE_GAP = 24;
+        var SIDE_FOOT = 20;
+        var sideTop = null;
+        var lastScrollY = window.scrollY;
+        function placeContents(moved) {
+          if (!sideEl.offsetHeight) return; // phones: the contents are a menu
+          var navFoot = navEl.getBoundingClientRect().bottom;
+          var upper = navFoot + SIDE_GAP;
+          var lower = Math.min(
+            upper,
+            window.innerHeight - sideEl.offsetHeight - SIDE_FOOT,
+          );
+          if (sideTop === null) sideTop = upper;
+          sideTop = Math.max(lower, Math.min(upper, sideTop - moved));
+          sideEl.style.top = sideTop + "px";
+          // What has slid up past the site menu is cut off, so it cannot
+          // show faintly through it.
+          var hidden = navFoot - sideEl.getBoundingClientRect().top;
+          sideEl.style.clipPath =
+            hidden > 0 ? "inset(" + Math.ceil(hidden) + "px 0 0 0)" : "";
+        }
+        window.addEventListener(
+          "scroll",
+          function () {
+            var y = window.scrollY;
+            placeContents(y - lastScrollY);
+            lastScrollY = y;
+            if (sections.length) spy();
+          },
+          { passive: true },
+        );
+        window.addEventListener("resize", function () {
+          placeContents(0);
+          if (sections.length) spy();
+        });
+
+        selectEl.addEventListener("change", function () {
+          go(selectEl.value);
+          selectEl.blur();
+        });
+        window.addEventListener("hashchange", function () {
+          var wanted = decodeURIComponent(location.hash.slice(1));
+          if (sections.length && bySlug(wanted)) go(wanted);
+        });
+
+        fetch(DOC_URL)
+          .then(function (response) {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.text();
+          })
+          .then(function (html) {
+            start(new DOMParser().parseFromString(html, "text/html"));
+          })
+          .catch(function (error) {
+            console.error("Manual:", error);
+            fail();
+          });
+      })();
+    </script>
+
+    <footer>
+      <p>
+        Copyright © 2020 -
+        <script>
+          document.write(new Date().getFullYear());
+        </script>
+        New York University<br />Created by Denis Pelli and the EasyEyes team
+      </p>
+    </footer>
+  </body>
+</html>
