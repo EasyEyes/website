@@ -1,0 +1,171 @@
+import {
+  corsHeaders,
+  isAllowedOrigin,
+} from "../../netlify/functions/shared/cors.ts";
+import {
+  geminiReadingUrl,
+  verifyChirp3Ticket,
+} from "../../netlify/functions/shared/chirp3Ticket.ts";
+
+const maxBytes = 8 * 1024 * 1024;
+
+class ReadingRateLimit extends Error {
+  constructor(response) {
+    super("Page transcription rate limited.");
+    const after = response.headers.get("retry-after")?.trim();
+    if (
+      after &&
+      (/^\d+$/.test(after) ||
+        (Number.isFinite(Date.parse(after)) &&
+          new Date(after).toUTCString() === after))
+    )
+      this.retryAfter = after;
+  }
+}
+
+// Accept only the fixed mono PCM16 layout emitted by preparePageCapture.
+function validPage(wav) {
+  const hz = wav.readUInt32LE(24);
+  return (
+    wav.toString("latin1", 0, 4) === "RIFF" &&
+    wav.readUInt32LE(4) === wav.length - 8 &&
+    wav.toString("latin1", 8, 16) === "WAVEfmt " &&
+    wav.readUInt32LE(16) === 16 &&
+    wav.readUInt16LE(20) === 1 &&
+    wav.readUInt16LE(22) === 1 &&
+    hz >= 8000 &&
+    hz <= 192000 &&
+    wav.readUInt32LE(28) === hz * 2 &&
+    wav.readUInt16LE(32) === 2 &&
+    wav.readUInt16LE(34) === 16 &&
+    wav.toString("latin1", 36, 40) === "data" &&
+    wav.readUInt32LE(40) === wav.length - 44
+  );
+}
+
+export function createPageTranscriber(project, location, auth, send = fetch) {
+  const base = `https://aiplatform.${location}.rep.googleapis.com`;
+  const endpoint = `${base}/v1beta1/projects/${project}/locations/${location}/publishers/google/models/gemini-transcribe-1:generateContent`;
+  return async (wav, signal, language) => {
+    const headers = new Headers(await auth.getRequestHeaders(base));
+    headers.set("Content-Type", "application/json");
+    headers.set("x-goog-user-project", project);
+    const response = await send(endpoint, {
+      method: "POST",
+      headers,
+      signal,
+      redirect: "error",
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                inlineData: {
+                  mimeType: "audio/wav",
+                  data: wav.toString("base64"),
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          audioTranscriptionConfig: {
+            mode: "VERBATIM",
+            languageCodes: [language],
+            wordTimestamp: true,
+          },
+        },
+      }),
+    });
+    if (response.status === 429) throw new ReadingRateLimit(response);
+    if (!response.ok) throw new Error("Page transcription failed.");
+    const { candidates } = await response.json();
+    return { candidates };
+  };
+}
+
+export function createReadingHandler({
+  publicUrl,
+  ticketSecret,
+  transcribePage,
+}) {
+  const audience = geminiReadingUrl(publicUrl);
+  const used = new Map();
+  let active = 0;
+  return async (req, res) => {
+    const { origin } = req.headers;
+    const finish = (status, data) => {
+      if (res.destroyed || res.writableEnded) return;
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(data);
+    };
+    if (!isAllowedOrigin(origin)) return finish(403);
+    for (const [name, value] of Object.entries(
+      corsHeaders(origin, "Content-Type, Content-Language, X-Speech-Ticket"),
+    ))
+      res.setHeader(name, value);
+    if (req.method === "OPTIONS") return finish(204);
+    if (req.method !== "POST") return finish(405);
+    if (req.headers["content-type"] !== "audio/wav") return finish(415);
+    let language;
+    try {
+      const tag = req.headers["content-language"];
+      if (!tag || tag.length > 64) return finish(400);
+      language = new Intl.Locale(tag).baseName;
+    } catch {
+      return finish(400);
+    }
+    const length = Number(req.headers["content-length"]);
+    if (length > maxBytes) return finish(413);
+    if (!Number.isInteger(length) || length <= 44 || length % 2)
+      return finish(400);
+    if (active >= 2) return finish(429);
+    try {
+      const claims = verifyChirp3Ticket(
+        req.headers["x-speech-ticket"],
+        ticketSecret,
+        audience,
+        origin,
+      );
+      const now = Math.floor(Date.now() / 1000);
+      for (const [id, expiry] of used) if (expiry <= now) used.delete(id);
+      if (used.has(claims.id)) return finish(403);
+      used.set(claims.id, claims.expiresAt);
+    } catch {
+      return finish(403);
+    }
+    active++;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+      finish(504);
+      if (!req.complete) req.destroy();
+    }, 30000);
+    res.once("close", () => controller.abort());
+    try {
+      const wav = Buffer.alloc(length);
+      let offset = 0;
+      for await (const chunk of req) {
+        offset += chunk.copy(wav, offset);
+      }
+      if (offset !== length || !validPage(wav)) return finish(400);
+      if (controller.signal.aborted) return;
+      const result = await transcribePage(wav, controller.signal, language);
+      finish(200, JSON.stringify(result));
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof ReadingRateLimit) {
+        if (error.retryAfter) {
+          res.setHeader("Retry-After", error.retryAfter);
+          res.setHeader("Access-Control-Expose-Headers", "Retry-After");
+        }
+        return finish(429);
+      }
+      finish(502);
+    } finally {
+      active--;
+      clearTimeout(timer);
+    }
+  };
+}

@@ -4,6 +4,7 @@ import { nativeHandler } from "../shared/nativeHandler";
 import {
   chirp3StreamUrl,
   geminiLiveStreamUrl,
+  geminiReadingUrl,
   issueChirp3Ticket,
 } from "../shared/chirp3Ticket";
 
@@ -20,7 +21,13 @@ type NetlifyResponse = {
 };
 
 type FetchLike = typeof fetch;
-type SpeechProvider = "elevenlabs" | "deepgram" | "chirp3" | "gemini-live";
+type SpeechProvider =
+  | "elevenlabs"
+  | "elevenlabs-batch"
+  | "gemini-batch"
+  | "deepgram"
+  | "chirp3"
+  | "gemini-live";
 
 interface SpeechTokenRequest {
   readonly protocolVersion: 1;
@@ -33,6 +40,7 @@ export interface SpeechTokenHandlerDependencies {
   readonly fetchImpl?: FetchLike;
   readonly now?: () => number;
   readonly elevenLabsApiKey?: () => string | undefined;
+  readonly readingAllowedPaths?: () => string | undefined;
   readonly deepgramApiKey?: () => string | undefined;
   readonly chirp3RelayUrl?: () => string | undefined;
   readonly chirp3TicketSecret?: () => string | undefined;
@@ -144,6 +152,8 @@ const parseRequest = (body: string | null): SpeechTokenRequest | undefined => {
     }
     if (
       parsed.provider !== "elevenlabs" &&
+      parsed.provider !== "elevenlabs-batch" &&
+      parsed.provider !== "gemini-batch" &&
       parsed.provider !== "deepgram" &&
       parsed.provider !== "chirp3" &&
       parsed.provider !== "gemini-live"
@@ -226,6 +236,9 @@ export const createSpeechTokenHandler = (
   const now = dependencies.now ?? Date.now;
   const elevenLabsApiKey =
     dependencies.elevenLabsApiKey ?? (() => process.env.ELEVENLABS_API_KEY);
+  const readingAllowedPaths =
+    dependencies.readingAllowedPaths ??
+    (() => process.env.READING_SPEECH_ALLOWED_PATHS ?? process.env.READING_SPEECH_PILOT_PATH);
   const deepgramApiKey =
     dependencies.deepgramApiKey ?? (() => process.env.DEEPGRAM_API_KEY);
   const chirp3RelayUrl =
@@ -309,6 +322,8 @@ export const createSpeechTokenHandler = (
     const sessionRateLimitId = createHash("sha256")
       .update(`${clientId}:${request.provider}:${request.pavloviaSessionToken}`)
       .digest("hex");
+    const reading = request.provider === "gemini-batch";
+    const batch = request.provider === "elevenlabs-batch";
     const requestTime = now();
     if (
       !clientRateLimiter.accept(clientRateLimitId, requestTime) ||
@@ -318,21 +333,43 @@ export const createSpeechTokenHandler = (
         429,
         { error: "Too many credential requests" },
         origin,
-        { "Retry-After": String(Math.ceil(rateLimitWindowMs / 1000)) },
+        {
+          "Retry-After": String(Math.ceil(rateLimitWindowMs / 1000)),
+          ...(reading || batch
+            ? { "Access-Control-Expose-Headers": "Retry-After" }
+            : {}),
+        },
       );
     }
     if (!(await verifyExperimentContext(request))) {
       return jsonResponse(401, { error: "Invalid experiment session" }, origin);
     }
-    if (request.provider === "chirp3" || request.provider === "gemini-live") {
+    if (
+      (reading || batch) &&
+      !readingAllowedPaths()
+        ?.split(",")
+        .some((path) => path.trim() === request.experimentFullPath)
+    )
+      return jsonResponse(
+        403,
+        { error: "Reading speech unavailable" },
+        origin,
+      );
+    if (
+      reading ||
+      request.provider === "chirp3" ||
+      request.provider === "gemini-live"
+    ) {
       try {
-        const isGemini = request.provider === "gemini-live";
-        const websocketUrl = isGemini
+        const isGemini = reading || request.provider === "gemini-live";
+        const audience = reading
+          ? geminiReadingUrl(geminiLiveRelayUrl() ?? "")
+          : isGemini
           ? geminiLiveStreamUrl(geminiLiveRelayUrl() ?? "")
           : chirp3StreamUrl(chirp3RelayUrl() ?? "");
         const token = issueChirp3Ticket(
           {
-            audience: websocketUrl,
+            audience,
             origin: origin!,
             session: createHash("sha256")
               .update(
@@ -345,7 +382,11 @@ export const createSpeechTokenHandler = (
         );
         return jsonResponse(
           200,
-          { token, expiresInSeconds: 60, websocketUrl },
+          {
+            token,
+            expiresInSeconds: 60,
+            ...(reading ? { uploadUrl: audience } : { websocketUrl: audience }),
+          },
           origin,
         );
       } catch {
@@ -363,10 +404,10 @@ export const createSpeechTokenHandler = (
         origin,
       );
     }
-    const apiKey =
-      request.provider === "elevenlabs"
-        ? elevenLabsApiKey()?.trim()
-        : deepgramApiKey()?.trim();
+    const elevenLabs = request.provider === "elevenlabs" || batch;
+    const apiKey = elevenLabs
+      ? elevenLabsApiKey()?.trim()
+      : deepgramApiKey()?.trim();
     if (!apiKey) {
       return jsonResponse(
         503,
@@ -376,37 +417,41 @@ export const createSpeechTokenHandler = (
     }
 
     try {
-      const upstream =
-        request.provider === "elevenlabs"
-          ? await withTimeout(
-              fetchImpl,
-              ELEVENLABS_TOKEN_ENDPOINT,
-              {
-                method: "POST",
-                headers: { Accept: "application/json", "xi-api-key": apiKey },
-                cache: "no-store",
+      const upstream = elevenLabs
+        ? await withTimeout(
+            fetchImpl,
+            batch
+              ? "https://api.elevenlabs.io/v1/single-use-token/batch_scribe"
+              : ELEVENLABS_TOKEN_ENDPOINT,
+            {
+              method: "POST",
+              headers: { Accept: "application/json", "xi-api-key": apiKey },
+              cache: "no-store",
+            },
+            upstreamTimeoutMs,
+          )
+        : await withTimeout(
+            fetchImpl,
+            DEEPGRAM_TOKEN_ENDPOINT,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                Authorization: `Token ${apiKey}`,
+                "Content-Type": "application/json",
               },
-              upstreamTimeoutMs,
-            )
-          : await withTimeout(
-              fetchImpl,
-              DEEPGRAM_TOKEN_ENDPOINT,
-              {
-                method: "POST",
-                headers: {
-                  Accept: "application/json",
-                  Authorization: `Token ${apiKey}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                  ttl_seconds: DEEPGRAM_TOKEN_LIFETIME_SECONDS,
-                }),
-                cache: "no-store",
-              },
-              upstreamTimeoutMs,
-            );
+              body: JSON.stringify({
+                ttl_seconds: DEEPGRAM_TOKEN_LIFETIME_SECONDS,
+              }),
+              cache: "no-store",
+            },
+            upstreamTimeoutMs,
+          );
 
       if (!upstream.ok) {
+        const retryAfter = batch && upstream.status === 429
+          ? upstream.headers?.get("retry-after")
+          : null;
         return jsonResponse(
           upstream.status === 429 ? 429 : 503,
           {
@@ -416,6 +461,9 @@ export const createSpeechTokenHandler = (
                 : "Credential service unavailable",
           },
           origin,
+          retryAfter
+            ? { "Retry-After": retryAfter, "Access-Control-Expose-Headers": "Retry-After" }
+            : {},
         );
       }
       const body = (await upstream.json()) as {
@@ -423,8 +471,7 @@ export const createSpeechTokenHandler = (
         access_token?: unknown;
         expires_in?: unknown;
       };
-      const token =
-        request.provider === "elevenlabs" ? body.token : body.access_token;
+      const token = elevenLabs ? body.token : body.access_token;
       if (typeof token !== "string" || !token.trim()) {
         return jsonResponse(
           503,
@@ -432,12 +479,11 @@ export const createSpeechTokenHandler = (
           origin,
         );
       }
-      const expiresInSeconds =
-        request.provider === "elevenlabs"
-          ? ELEVENLABS_TOKEN_LIFETIME_SECONDS
-          : typeof body.expires_in === "number"
-          ? body.expires_in
-          : DEEPGRAM_TOKEN_LIFETIME_SECONDS;
+      const expiresInSeconds = elevenLabs
+        ? ELEVENLABS_TOKEN_LIFETIME_SECONDS
+        : typeof body.expires_in === "number"
+        ? body.expires_in
+        : DEEPGRAM_TOKEN_LIFETIME_SECONDS;
       return jsonResponse(200, { token, expiresInSeconds }, origin);
     } catch {
       return jsonResponse(

@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { issueChirp3Ticket } from "../../../netlify/functions/shared/chirp3Ticket.ts";
+import { createChirp3Server } from "../server.mjs";
+import { createPageTranscriber } from "../geminiReading.mjs";
+
+const origin = "https://run.pavlovia.org";
+const secret = "reading-test-secret-with-at-least-32-characters";
+const audience = "https://relay.run.app/v1/gemini/reading";
+function wav() {
+  const b = Buffer.alloc(44 + 9600);
+  b.write("RIFF");
+  b.writeUInt32LE(b.length - 8, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(48000, 24);
+  b.writeUInt32LE(96000, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write("data", 36);
+  b.writeUInt32LE(b.length - 44, 40);
+  return b;
+}
+test("reading relay: CORS, scoped tickets, WAV, provider request and redacted errors", async (t) => {
+  let calls = 0;
+  let limited;
+  const reply = {
+    candidates: [
+      {
+        finishReason: "STOP",
+        content: {
+          parts: [
+            {
+              audioTranscription: {
+                words: [{ word: "test", startOffset: "0s", endOffset: "0.1s" }],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const auth = {
+    getRequestHeaders: async () =>
+      new Headers({ Authorization: "Bearer mock" }),
+  };
+  const page = createPageTranscriber(
+    "test-project",
+    "eu",
+    auth,
+    async (url, options) => {
+      calls++;
+      assert.equal(
+        url,
+        "https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/test-project/locations/eu/publishers/google/models/gemini-transcribe-1:generateContent",
+      );
+      const payload = JSON.parse(options.body);
+      assert.deepEqual(payload.generationConfig.audioTranscriptionConfig, {
+        mode: "VERBATIM",
+        languageCodes: ["fa-IR"],
+        wordTimestamp: true,
+      });
+      assert.equal(
+        payload.contents[0].parts[0].inlineData.data,
+        wav().toString("base64"),
+      );
+      if (limited) return limited;
+      return calls === 1
+        ? Response.json(reply)
+        : new Response("private provider error", { status: 503 });
+    },
+  );
+  const service = createChirp3Server({
+    project: "test-project",
+    location: "eu",
+    publicUrl: "wss://relay.run.app/v1/stream",
+    ticketSecret: "chirp-test-secret-with-at-least-32-characters",
+    createStream: () => {},
+    gemini: {
+      publicUrl: "wss://relay.run.app/v1/gemini/stream",
+      location: "eu",
+      ticketSecret: secret,
+      createStream: () => {},
+      transcribePage: page,
+    },
+  });
+  service.server.listen(0, "127.0.0.1");
+  await once(service.server, "listening");
+  t.after(() => service.close());
+  const endpoint =
+    "http://127.0.0.1:" + service.server.address().port + "/v1/gemini/reading";
+  const issue = (target = audience) =>
+    issueChirp3Ticket(
+      { origin, session: "a".repeat(64), audience: target },
+      secret,
+    );
+  const post = (ticket, body = wav(), language = "fa-IR") =>
+    fetch(endpoint, {
+      method: "POST",
+      headers: {
+        origin,
+        "Content-Type": "audio/wav",
+        "X-Speech-Ticket": ticket,
+        "Content-Language": language,
+      },
+      body,
+    });
+  const cors = await fetch(endpoint, {
+    method: "OPTIONS",
+    headers: { origin },
+  });
+  assert.equal(cors.status, 204);
+  assert.equal(cors.headers.get("access-control-allow-origin"), origin);
+  assert.match(
+    cors.headers.get("access-control-allow-headers"),
+    /X-Speech-Ticket/i,
+  );
+  assert.equal(
+    (await post(issue("wss://relay.run.app/v1/gemini/stream"))).status,
+    403,
+  );
+  assert.equal((await post(issue(), Buffer.alloc(46))).status, 400);
+  assert.equal((await post(issue(), wav(), "invalid tag")).status, 400);
+  assert.equal((await post(issue(), wav(), "")).status, 400);
+  assert.equal(calls, 0);
+  const token = issue();
+  const ok = await post(token);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), reply);
+  assert.equal((await post(token)).status, 403);
+  assert.equal(calls, 1);
+  const failed = await post(issue());
+  assert.equal(failed.status, 502);
+  assert.equal(await failed.text(), "");
+  for (const after of ["3", "Wed, 21 Oct 2037 07:28:00 GMT", "private"]) {
+    limited = new Response("private rate limit error", {
+      status: 429,
+      headers: { "Retry-After": after, "X-Internal": "private" },
+    });
+    const ticket = issue();
+    const rejected = await post(ticket);
+    assert.equal(rejected.status, 429);
+    assert.equal(await rejected.text(), "");
+    assert.equal(rejected.headers.get("X-Internal"), null);
+    if (after === "private") assert.equal(rejected.headers.get("Retry-After"), null);
+    else {
+      assert.equal(rejected.headers.get("Retry-After"), after);
+      assert.equal(rejected.headers.get("Access-Control-Expose-Headers"), "Retry-After");
+    }
+    assert.equal((await post(ticket)).status, 403);
+  }
+});

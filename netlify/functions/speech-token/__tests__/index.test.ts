@@ -6,7 +6,13 @@ const ELEVENLABS_API_KEY = "server-only-elevenlabs-key";
 const DEEPGRAM_API_KEY = "server-only-deepgram-key";
 
 const event = (
-  provider: "elevenlabs" | "deepgram" | "chirp3" | "gemini-live" = "elevenlabs",
+  provider:
+    | "elevenlabs"
+    | "elevenlabs-batch"
+    | "gemini-batch"
+    | "deepgram"
+    | "chirp3"
+    | "gemini-live" = "elevenlabs",
   httpMethod = "POST",
   headers: Record<string, string | undefined> = {},
   bodyOverrides: Partial<{
@@ -42,6 +48,59 @@ const successfulElevenLabsFetch = jest.fn(
 const contextAccepted = jest.fn(async () => true);
 
 describe("speech-token Netlify function", () => {
+  it("binds reading tickets to the HTTP endpoint, not the Live stream", async () => {
+    const secret = "test-gemini-secret-with-at-least-32-characters";
+    const live = "wss://relay.run.app/v1/gemini/stream";
+    const options = {
+      verifyExperimentContext: contextAccepted,
+      geminiLiveRelayUrl: () => live,
+      geminiLiveTicketSecret: () => secret,
+      readingAllowedPaths: () => "other/study, owner/experiment",
+    };
+    const request = event("gemini-batch");
+    const denied = await createSpeechTokenHandler({
+      ...options,
+      readingAllowedPaths: () => undefined,
+    })(request);
+    expect(denied.statusCode).toBe(403);
+    const result = await createSpeechTokenHandler(options)(request);
+    const { uploadUrl, token } = JSON.parse(result.body);
+    expect(uploadUrl).toBe("https://relay.run.app/v1/gemini/reading");
+    expect(verifyChirp3Ticket(token, secret, uploadUrl, ORIGIN).origin).toBe(
+      ORIGIN,
+    );
+    expect(() => verifyChirp3Ticket(token, secret, live, ORIGIN)).toThrow();
+  });
+  it("only issues batch tokens to a verified, configured reading experiment", async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ token: "batch" }) });
+    const options = {
+      fetchImpl,
+      elevenLabsApiKey: () => ELEVENLABS_API_KEY,
+      verifyExperimentContext: contextAccepted,
+      readingAllowedPaths: () => "other/study, owner/experiment",
+    };
+    const request = event("elevenlabs-batch");
+    for (const override of [
+      { readingAllowedPaths: () => undefined },
+      { readingAllowedPaths: () => "other/project" },
+      { readingAllowedPaths: () => "owner/experiment2, owner/*" },
+      { verifyExperimentContext: async () => false },
+    ]) {
+      expect(
+        (await createSpeechTokenHandler({ ...options, ...override })(request))
+          .statusCode,
+      ).not.toBe(200);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const result = await createSpeechTokenHandler(options)(request);
+    expect(JSON.parse(result.body).token).toBe("batch");
+    expect(fetchImpl.mock.calls[0][0]).toBe(
+      "https://api.elevenlabs.io/v1/single-use-token/batch_scribe",
+    );
+  });
+
   it("issues a Gemini ticket scoped to its relay path and signing secret", async () => {
     const secret = "test-gemini-secret-with-at-least-32-characters";
     const relay = "wss://relay.run.app/v1/gemini/stream";
@@ -361,6 +420,23 @@ describe("speech-token Netlify function", () => {
     expect(failed.statusCode).toBe(503);
     expect(failed.body).not.toContain("sensitive account detail");
     expect(failed.body).not.toContain(ELEVENLABS_API_KEY);
+  });
+
+  it("exposes the retry deadline to a cross-origin batch client", async () => {
+    const handler = createSpeechTokenHandler({
+      fetchImpl: successfulElevenLabsFetch as typeof fetch,
+      elevenLabsApiKey: () => ELEVENLABS_API_KEY,
+      verifyExperimentContext: contextAccepted,
+      readingAllowedPaths: () => "owner/experiment",
+      rateLimitWindowMs: 60_000,
+      sessionRateLimitMaximumRequests: 1,
+    });
+    const request = event("elevenlabs-batch");
+    expect((await handler(request)).statusCode).toBe(200);
+    const rejected = await handler(request);
+    expect(rejected.statusCode).toBe(429);
+    expect(rejected.headers?.["Access-Control-Expose-Headers"]).toBe("Retry-After");
+    expect(rejected.headers?.["Retry-After"]).toBe("60");
   });
 
   it("rate-limits one session without blocking another session on the same client", async () => {
