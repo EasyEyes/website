@@ -17,6 +17,30 @@ The existing RSVP controller owns recording onset, response-ending rules, and
 trial completion from word counts, or turn transport errors into empty answers.
 Every trial has its own stream. There is no mid-trial fallback to another model.
 
+## Optional Ordinary Reading speech
+
+The browser posts mono PCM16 WAV audio to
+`POST /v1/gemini/reading` on the existing Gemini Live host. Enable the
+handler only on the intended Cloud Run revision with
+`READING_GEMINI_ENABLED=true`. It reuses the configured Gemini Live region,
+service identity, and signing secret. The ticket audience is the HTTPS
+reading URL, not the WebSocket URL. The relay checks the origin and
+`X-Speech-Ticket`, with replay tracking per process. `Content-Language` must
+specify the text locale (BCP 47), independent of the UI. It accepts up to two
+concurrent uploads per instance, 8 MiB each, with a 30 s deadline per request.
+For larger pages the browser sends contiguous WAV parts sequentially, with
+no resampling or trimming. Word offsets are relative to each part; the client
+adds its exact starting sample offset before computing one speed for the page.
+
+Set `READING_SPEECH_ALLOWED_PATHS` on Netlify to a comma-separated list
+of exact Pavlovia `owner/experiment` paths. Wildcards are not supported.
+If unset, the previous `READING_SPEECH_PILOT_PATH` is used. Without
+an authorized path neither batch provider is available.
+The browser requests a new ticket per upload, including retries. The relay
+preserves upstream 429 responses and valid Retry-After hints. It sends
+audio to Gemini Transcribe 1, not to the streaming models. Confirm model
+access for the configured location and service identity before use.
+
 ## Configuration
 
 Use Node 24.22.1 or later within the Node 24 release line. Install with `npm ci`

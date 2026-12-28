@@ -31,6 +31,13 @@ export const chirp3StreamUrl = (value: string): string =>
 export const geminiLiveStreamUrl = (value: string): string =>
   streamUrl(value, "/v1/gemini/stream");
 
+export const geminiReadingUrl = (liveUrl: string): string => {
+  const url = new URL(geminiLiveStreamUrl(liveUrl));
+  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  url.pathname = "/v1/gemini/reading";
+  return url.href;
+};
+
 const signature = (payload: string, secret: string): Buffer => {
   if (secret.length < 32)
     throw new Error(
