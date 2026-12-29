@@ -46,6 +46,8 @@ export interface SpeechTokenHandlerDependencies {
   readonly chirp3TicketSecret?: () => string | undefined;
   readonly geminiLiveRelayUrl?: () => string | undefined;
   readonly geminiLiveTicketSecret?: () => string | undefined;
+  readonly geminiReadingRelayUrl?: () => string | undefined;
+  readonly geminiReadingTicketSecret?: () => string | undefined;
   readonly verifyExperimentContext?: (
     request: SpeechTokenRequest,
   ) => Promise<boolean>;
@@ -251,6 +253,12 @@ export const createSpeechTokenHandler = (
   const geminiLiveTicketSecret =
     dependencies.geminiLiveTicketSecret ??
     (() => process.env.GEMINI_LIVE_TICKET_SECRET);
+  const geminiReadingRelayUrl =
+    dependencies.geminiReadingRelayUrl ??
+    (() => process.env.GEMINI_READING_RELAY_URL);
+  const geminiReadingTicketSecret =
+    dependencies.geminiReadingTicketSecret ??
+    (() => process.env.GEMINI_READING_TICKET_SECRET);
   const upstreamTimeoutMs = validatePositive(
     dependencies.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
     "upstreamTimeoutMs",
@@ -361,12 +369,18 @@ export const createSpeechTokenHandler = (
       request.provider === "gemini-live"
     ) {
       try {
-        const isGemini = reading || request.provider === "gemini-live";
-        const audience = reading
-          ? geminiReadingUrl(geminiLiveRelayUrl() ?? "")
-          : isGemini
-          ? geminiLiveStreamUrl(geminiLiveRelayUrl() ?? "")
-          : chirp3StreamUrl(chirp3RelayUrl() ?? "");
+        let audience: string;
+        let secret: string | undefined;
+        if (reading) {
+          audience = geminiReadingUrl(geminiReadingRelayUrl() ?? "");
+          secret = geminiReadingTicketSecret();
+        } else if (request.provider === "gemini-live") {
+          audience = geminiLiveStreamUrl(geminiLiveRelayUrl() ?? "");
+          secret = geminiLiveTicketSecret();
+        } else {
+          audience = chirp3StreamUrl(chirp3RelayUrl() ?? "");
+          secret = chirp3TicketSecret();
+        }
         const token = issueChirp3Ticket(
           {
             audience,
@@ -377,7 +391,7 @@ export const createSpeechTokenHandler = (
               )
               .digest("hex"),
           },
-          (isGemini ? geminiLiveTicketSecret() : chirp3TicketSecret()) ?? "",
+          secret ?? "",
           requestTime,
         );
         return jsonResponse(
@@ -392,7 +406,11 @@ export const createSpeechTokenHandler = (
       } catch {
         return jsonResponse(
           503,
-          { error: "Realtime transcription is not configured" },
+          {
+            error: reading
+              ? "Reading transcription is not configured"
+              : "Realtime transcription is not configured",
+          },
           origin,
         );
       }

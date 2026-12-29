@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import {
   corsHeaders,
   isAllowedOrigin,
@@ -85,15 +86,23 @@ export function createPageTranscriber(project, location, auth, send = fetch) {
   };
 }
 
-export function createReadingHandler({
+export function createReadingServer({
   publicUrl,
   ticketSecret,
   transcribePage,
 }) {
   const audience = geminiReadingUrl(publicUrl);
+  if (typeof ticketSecret !== "string" || ticketSecret.length < 32)
+    throw new Error("Set GEMINI_READING_TICKET_SECRET to at least 32 characters.");
   const used = new Map();
   let active = 0;
-  return async (req, res) => {
+  return createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.url === "/health") return res.end("ok");
+    if (req.url !== "/v1/gemini/reading") {
+      res.writeHead(404);
+      return res.end("Not found");
+    }
     const { origin } = req.headers;
     const finish = (status, data) => {
       if (res.destroyed || res.writableEnded) return;
@@ -167,5 +176,5 @@ export function createReadingHandler({
       active--;
       clearTimeout(timer);
     }
-  };
+  });
 }
