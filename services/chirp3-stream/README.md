@@ -29,8 +29,9 @@ Every trial has its own stream. There is no mid-trial fallback to another model.
    **separate** Cloud Run service, leaving the streaming service unchanged.
    Set **Container command** to `node` and **Container arguments** to
    `startReading.mjs`. Set maximum concurrent requests per instance to **2**
-   to match the upload limit. Set the instance cap according to the expected
-   load and project quota. Do not copy the streaming service's concurrency.
+   to match the upload limit and the Cloud Run request timeout to **300 s**.
+   Set the instance cap according to the expected load and project quota.
+   Do not copy the streaming service's concurrency.
 2. Set `GOOGLE_CLOUD_PROJECT` and `GEMINI_READING_LOCATION` (`us` or `eu`)
    on the Reading service. Its identity must be able to call Gemini Transcribe
    in this location. Set `GEMINI_READING_RELAY_URL` to the full public
@@ -48,10 +49,17 @@ The browser posts mono PCM16 WAV audio to `POST /v1/gemini/reading`.
 The ticket audience is the HTTPS reading URL. The relay checks the origin and
 `X-Speech-Ticket`, with replay tracking per process. `Content-Language` must
 specify the text locale (BCP 47), independent of the UI. It accepts up to two
-concurrent uploads per instance, 8 MiB each, with a 30 s deadline per request.
+concurrent uploads per instance, 30 MiB each (including the WAV header).
+Each request has 30 s plus 5 s per started MiB for upload and transcription
+combined (maximum 180 s). Threshold allows another 15 s per attempt for
+credentials and network overhead. Deploy this relay before enabling 30 MiB
+uploads in Threshold; older relays reject requests above 8 MiB.
 For larger pages the browser sends contiguous WAV parts sequentially, with
 no resampling or trimming. Word offsets are relative to each part; the client
 adds its exact starting sample offset before computing one speed for the page.
+
+Direct ElevenLabs uploads use the same browser timeout formula for the
+entire WAV. They do not pass through this relay or use its 30 MiB limit.
 
 Set `READING_SPEECH_ALLOWED_PATHS` on Netlify to a comma-separated list
 of exact Pavlovia `owner/experiment` paths. Wildcards are not supported.

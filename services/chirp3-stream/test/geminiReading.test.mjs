@@ -7,6 +7,7 @@ import { createPageTranscriber, createReadingServer } from "../geminiReading.mjs
 const origin = "https://run.pavlovia.org";
 const secret = "reading-test-secret-with-at-least-32-characters";
 const audience = "https://reading.run.app/v1/gemini/reading";
+const MiB = 1024 * 1024;
 const issue = (target = audience) =>
   issueChirp3Ticket(
     { origin, session: "a".repeat(64), audience: target },
@@ -38,8 +39,8 @@ async function startRelay(t, transcribePage) {
   return { base, endpoint, post };
 }
 
-function wav() {
-  const b = Buffer.alloc(44 + 9600);
+function wav(bytes = 44 + 9600) {
+  const b = Buffer.alloc(bytes);
   b.write("RIFF");
   b.writeUInt32LE(b.length - 8, 4);
   b.write("WAVEfmt ", 8);
@@ -53,6 +54,38 @@ function wav() {
   b.write("data", 36);
   b.writeUInt32LE(b.length - 44, 40);
   return b;
+}
+
+test("the 30 MiB limit includes the header and rejects one extra PCM16 sample", async (t) => {
+  const sizes = [];
+  const { post } = await startRelay(t, async (audio) => {
+    sizes.push(audio.length);
+    return { candidates: [] };
+  });
+  const limit = 30 * MiB;
+  assert.equal((await post(issue(), wav(limit))).status, 200);
+  assert.equal((await post(issue(), wav(limit + 2))).status, 413);
+  assert.deepEqual(sizes, [limit]);
+});
+
+for (const [bytes, timeoutMs] of [
+  [MiB, 35000],
+  [MiB + 2, 40000],
+  [30 * MiB, 180000],
+]) {
+  test(`reading relay: ${bytes} WAV bytes time out at ${timeoutMs} ms`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const aborted = [];
+    const { post } = await startRelay(t, async (_, signal) => {
+      t.mock.timers.tick(timeoutMs - 1);
+      aborted.push(signal.aborted);
+      t.mock.timers.tick(1);
+      aborted.push(signal.aborted);
+      return { candidates: [] };
+    });
+    assert.equal((await post(issue(), wav(bytes))).status, 504);
+    assert.deepEqual(aborted, [false, true]);
+  });
 }
 
 test("reading capacity is per server and a slot reopens after completion", async (t) => {
