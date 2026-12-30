@@ -4,7 +4,6 @@ import { WebSocket } from "ws";
 import { createChirp3Server } from "./server.mjs";
 import { createGoogleStreamFactory } from "./googleStream.mjs";
 import { createGeminiStreamFactory } from "./geminiLive.mjs";
-import { createPageTranscriber } from "./geminiReading.mjs";
 
 const location = process.env.CHIRP3_LOCATION;
 if (!["eu", "us"].includes(location))
@@ -30,9 +29,6 @@ if (geminiLocation || geminiUrl || geminiSecret) {
     location: geminiLocation,
     publicUrl: geminiUrl,
     ticketSecret: geminiSecret,
-    transcribePage: process.env.READING_GEMINI_ENABLED === "true"
-      ? createPageTranscriber(project,geminiLocation,auth)
-      : undefined,
     createStream: createGeminiStreamFactory(async () => {
       const headers = await auth.getRequestHeaders(`https://${host}`);
       headers.set("x-goog-user-project", project);

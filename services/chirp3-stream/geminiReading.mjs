@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import {
   corsHeaders,
   isAllowedOrigin,
@@ -7,7 +8,9 @@ import {
   verifyChirp3Ticket,
 } from "../../netlify/functions/shared/chirp3Ticket.ts";
 
-const maxBytes = 8 * 1024 * 1024;
+const MiB = 1024 * 1024;
+// Match Threshold's GEMINI_WAV_BYTES, including the WAV header.
+const maxBytes = 30 * MiB;
 
 class ReadingRateLimit extends Error {
   constructor(response) {
@@ -85,15 +88,23 @@ export function createPageTranscriber(project, location, auth, send = fetch) {
   };
 }
 
-export function createReadingHandler({
+export function createReadingServer({
   publicUrl,
   ticketSecret,
   transcribePage,
 }) {
   const audience = geminiReadingUrl(publicUrl);
+  if (typeof ticketSecret !== "string" || ticketSecret.length < 32)
+    throw new Error("Set GEMINI_READING_TICKET_SECRET to at least 32 characters.");
   const used = new Map();
   let active = 0;
-  return async (req, res) => {
+  return createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (req.url === "/health") return res.end("ok");
+    if (req.url !== "/v1/gemini/reading") {
+      res.writeHead(404);
+      return res.end("Not found");
+    }
     const { origin } = req.headers;
     const finish = (status, data) => {
       if (res.destroyed || res.writableEnded) return;
@@ -137,11 +148,13 @@ export function createReadingHandler({
     }
     active++;
     const controller = new AbortController();
+    // Cover both the incoming WAV and transcription. The 30 MiB cap limits this to 180 s.
+    const timeoutMs = 30000 + 5000 * Math.ceil(length / MiB);
     const timer = setTimeout(() => {
       controller.abort();
       finish(504);
       if (!req.complete) req.destroy();
-    }, 30000);
+    }, timeoutMs);
     res.once("close", () => controller.abort());
     try {
       const wav = Buffer.alloc(length);
@@ -167,5 +180,5 @@ export function createReadingHandler({
       active--;
       clearTimeout(timer);
     }
-  };
+  });
 }

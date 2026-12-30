@@ -48,13 +48,17 @@ const successfulElevenLabsFetch = jest.fn(
 const contextAccepted = jest.fn(async () => true);
 
 describe("speech-token Netlify function", () => {
-  it("binds reading tickets to the HTTP endpoint, not the Live stream", async () => {
-    const secret = "test-gemini-secret-with-at-least-32-characters";
+  it("issues Reading and Live tickets for independent hosts and secrets", async () => {
+    const secret = "test-reading-secret-with-at-least-32-characters";
+    const liveSecret = "test-live-secret-with-at-least-32-characters";
+    const reading = "https://reading.run.app/v1/gemini/reading";
     const live = "wss://relay.run.app/v1/gemini/stream";
     const options = {
       verifyExperimentContext: contextAccepted,
       geminiLiveRelayUrl: () => live,
-      geminiLiveTicketSecret: () => secret,
+      geminiLiveTicketSecret: () => liveSecret,
+      geminiReadingRelayUrl: () => reading,
+      geminiReadingTicketSecret: () => secret,
       readingAllowedPaths: () => "other/study, owner/experiment",
     };
     const request = event("gemini-batch");
@@ -63,13 +67,47 @@ describe("speech-token Netlify function", () => {
       readingAllowedPaths: () => undefined,
     })(request);
     expect(denied.statusCode).toBe(403);
-    const result = await createSpeechTokenHandler(options)(request);
+    const handler = createSpeechTokenHandler(options);
+    const result = await handler(request);
+    expect(result.statusCode).toBe(200);
     const { uploadUrl, token } = JSON.parse(result.body);
-    expect(uploadUrl).toBe("https://relay.run.app/v1/gemini/reading");
+    expect(uploadUrl).toBe(reading);
     expect(verifyChirp3Ticket(token, secret, uploadUrl, ORIGIN).origin).toBe(
       ORIGIN,
     );
     expect(() => verifyChirp3Ticket(token, secret, live, ORIGIN)).toThrow();
+    expect(() => verifyChirp3Ticket(token, liveSecret, reading, ORIGIN)).toThrow();
+    const realtime = await handler(event("gemini-live"));
+    const { websocketUrl, token: liveToken } = JSON.parse(realtime.body);
+    expect(websocketUrl).toBe(live);
+    expect(verifyChirp3Ticket(liveToken, liveSecret, live, ORIGIN).origin).toBe(ORIGIN);
+  });
+  it("never substitutes Live credentials for missing or invalid Reading settings", async () => {
+    const reading = "https://reading.run.app/v1/gemini/reading";
+    const secret = "test-reading-secret-with-at-least-32-characters";
+    for (const [url, key] of [
+      [undefined, secret],
+      [reading, undefined],
+      [reading, "short"],
+      ["wss://relay.run.app/v1/gemini/stream", secret],
+      ["http://reading.run.app/v1/gemini/reading", secret],
+      ["https://reading.run.app/v1/gemini/stream", secret],
+      [reading + "?token=1", secret],
+    ]) {
+      const handler = createSpeechTokenHandler({
+        verifyExperimentContext: contextAccepted,
+        readingAllowedPaths: () => "owner/experiment",
+        geminiLiveRelayUrl: () => "wss://relay.run.app/v1/gemini/stream",
+        geminiLiveTicketSecret: () => "test-live-secret-with-at-least-32-characters",
+        geminiReadingRelayUrl: () => url,
+        geminiReadingTicketSecret: () => key,
+      });
+      const result = await handler(event("gemini-batch"));
+      expect(result.statusCode).toBe(503);
+      expect(JSON.parse(result.body)).toEqual({
+        error: "Reading transcription is not configured",
+      });
+    }
   });
   it("only issues batch tokens to a verified, configured reading experiment", async () => {
     const fetchImpl = jest

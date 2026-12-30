@@ -8,7 +8,6 @@ import {
 import { isAllowedOrigin } from "../../netlify/functions/shared/cors.ts";
 import { buildRecognitionRequest } from "./config.mjs";
 import { buildGeminiSetup, GEMINI_LIVE_MODEL } from "./geminiLive.mjs";
-import { createReadingHandler } from "./geminiReading.mjs";
 
 const MAX_AUDIO_MESSAGE = 24000;
 const MAX_BUFFER = 256 * 1024;
@@ -77,11 +76,8 @@ export function createChirp3Server({
       maxPendingAudioWrites: 64,
     });
   }
-  const reading = gemini?.transcribePage && createReadingHandler(gemini);
   const server = createServer((request, response) => {
     response.setHeader("Cache-Control", "no-store");
-    if (reading && request.url === "/v1/gemini/reading")
-      return reading(request, response);
     response.writeHead(request.url === "/health" ? 200 : 404);
     response.end(request.url === "/health" ? "ok" : "Not found");
   });

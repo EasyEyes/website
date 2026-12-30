@@ -10,11 +10,16 @@ export interface Chirp3TicketClaims {
   expiresAt: number;
 }
 
-const streamUrl = (value: string, pathname: string): string => {
+const relayUrl = (
+  value: string,
+  pathname: string,
+  protocol: "wss:" | "https:",
+): string => {
   const url = new URL(value);
   const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  const localProtocol = protocol === "wss:" ? "ws:" : "http:";
   if (
-    (url.protocol !== "wss:" && !(local && url.protocol === "ws:")) ||
+    (url.protocol !== protocol && !(local && url.protocol === localProtocol)) ||
     url.username ||
     url.password ||
     url.search ||
@@ -26,17 +31,13 @@ const streamUrl = (value: string, pathname: string): string => {
 };
 
 export const chirp3StreamUrl = (value: string): string =>
-  streamUrl(value, "/v1/stream");
+  relayUrl(value, "/v1/stream", "wss:");
 
 export const geminiLiveStreamUrl = (value: string): string =>
-  streamUrl(value, "/v1/gemini/stream");
+  relayUrl(value, "/v1/gemini/stream", "wss:");
 
-export const geminiReadingUrl = (liveUrl: string): string => {
-  const url = new URL(geminiLiveStreamUrl(liveUrl));
-  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
-  url.pathname = "/v1/gemini/reading";
-  return url.href;
-};
+export const geminiReadingUrl = (value: string): string =>
+  relayUrl(value, "/v1/gemini/reading", "https:");
 
 const signature = (payload: string, secret: string): Buffer => {
   if (secret.length < 32)
