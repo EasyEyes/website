@@ -430,7 +430,7 @@ export const createAssistantHandler = (
       return jsonResponse(
         401,
         {
-          error: "Sign in to Pavlovia on the Compiler tab to use the assistant",
+          error: "Sign in to Pavlovia on the Compile tab to use the assistant",
         },
         origin,
       );
